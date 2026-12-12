@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"spacevoice/internal/migrations"
+
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/jackc/pgx/v5"
@@ -259,7 +261,14 @@ func (s *Server) writeEvents(ctx context.Context, conn *websocket.Conn, client *
 // Listen uses one dedicated connection per process. Chat history remains in PostgreSQL.
 func (s *Server) Listen(ctx context.Context, config *pgx.ConnConfig) {
 	for ctx.Err() == nil {
-		err := s.listen(ctx, config)
+		check, stop := context.WithTimeout(ctx, 3*time.Second)
+		compatible, err := migrations.Compatible(check, s.db)
+		stop()
+		if err == nil && compatible {
+			err = s.listen(ctx, config)
+		} else if err == nil {
+			err = errors.New("schema requires migration")
+		}
 		s.hub.setReady(false)
 		if ctx.Err() != nil {
 			return
@@ -287,6 +296,14 @@ func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
 	if _, err := conn.Exec(ctx, "LISTEN spacevoice_events"); err != nil {
 		return err
 	}
+	workers, stop := context.WithCancel(ctx)
+	q := newDeliveryQueue(workers, &s.hub, s.loadEvent)
+	q.wg.Go(func() { s.pruneLimits(workers) })
+	defer func() {
+		s.hub.setReady(false)
+		stop()
+		q.wg.Wait()
+	}()
 	s.hub.setReady(true)
 	for {
 		notification, err := conn.WaitForNotification(ctx)
@@ -302,14 +319,31 @@ func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
 			if !ok || !validUUID(channelID) || !validUUID(messageID) || !s.hub.hasSubscribers(channelID) {
 				continue
 			}
-			query, cancel := context.WithTimeout(ctx, 3*time.Second)
-			m, err := readMessage(s.db.QueryRow(query, "SELECT "+messageColumns+" FROM messages WHERE channel_id=$1 AND id=$2",
-				channelID, messageID))
-			cancel()
-			if err != nil {
-				return err
+			q.enqueue(channelID, messageID)
+		}
+	}
+}
+
+func (s *Server) loadEvent(ctx context.Context, channelID, messageID string) (message, error) {
+	return readMessage(s.db.QueryRow(ctx, "SELECT "+messageColumns+" FROM messages WHERE channel_id=$1 AND id=$2", channelID, messageID))
+}
+
+func (s *Server) pruneLimits(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			_, err := s.db.Exec(ctx, `
+				DELETE FROM auth_limits WHERE key_hash IN (
+					SELECT key_hash FROM auth_limits WHERE expires_at <= now()
+					ORDER BY expires_at LIMIT 10000 FOR UPDATE SKIP LOCKED
+				)`)
+			if err != nil && ctx.Err() == nil {
+				s.log.Warn("auth limit cleanup failed", "error_type", errorType(err))
 			}
-			s.hub.publish(m)
 		}
 	}
 }

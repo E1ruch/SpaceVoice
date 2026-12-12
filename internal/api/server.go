@@ -7,13 +7,18 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"spacevoice/internal/migrations"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,6 +27,7 @@ import (
 )
 
 type Config struct {
+	TrustedProxy  string
 	Origin        string
 	LiveKitURL    string
 	LiveKitKey    string
@@ -30,15 +36,15 @@ type Config struct {
 }
 
 type Server struct {
-	db         *pgxpool.Pool
-	log        *slog.Logger
-	config     Config
-	secure     bool
-	hub        eventHub
-	requests   chan struct{}
-	hashSlots  chan struct{}
-	authLimits authLimiter
-	dummyHash  string
+	db           *pgxpool.Pool
+	log          *slog.Logger
+	config       Config
+	secure       bool
+	hub          eventHub
+	requests     chan struct{}
+	hashSlots    chan struct{}
+	trustedProxy netip.Addr
+	dummyHash    string
 }
 
 func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) {
@@ -47,6 +53,13 @@ func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) 
 		origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" ||
 		(origin.Scheme != "https" && !(origin.Scheme == "http" && isLoopback(origin.Hostname()))) {
 		return nil, errors.New("APP_ORIGIN must be an HTTPS origin or a loopback HTTP origin")
+	}
+	var proxy netip.Addr
+	if config.TrustedProxy != "" {
+		proxy, err = netip.ParseAddr(config.TrustedProxy)
+		if err != nil || proxy.Zone() != "" || proxy.IsUnspecified() {
+			return nil, errors.New("TRUSTED_PROXY_IP must be a single proxy IP")
+		}
 	}
 	if config.LiveKitURL != "" || config.LiveKitKey != "" || config.LiveKitSecret != "" {
 		media, err := url.Parse(config.LiveKitURL)
@@ -69,7 +82,7 @@ func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) 
 	return &Server{
 		db: db, log: logger, config: config, secure: origin.Scheme == "https",
 		requests: make(chan struct{}, 256), hashSlots: make(chan struct{}, 4),
-		dummyHash: dummy,
+		dummyHash: dummy, trustedProxy: proxy.Unmap(),
 	}, nil
 }
 
@@ -126,8 +139,7 @@ func (s *Server) request(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
-	var schema bool
-	err := s.db.QueryRow(ctx, "SELECT to_regclass('messages') IS NOT NULL").Scan(&schema)
+	schema, err := migrations.Compatible(ctx, s.db)
 	if err != nil || !schema || !s.hub.ready() {
 		fail(w, http.StatusServiceUnavailable, "not_ready")
 		return
@@ -149,9 +161,7 @@ func fail(w http.ResponseWriter, status int, code string) {
 }
 
 func (s *Server) databaseError(w http.ResponseWriter, r *http.Request, err error) {
-	var postgres *pgconn.PgError
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded) ||
-		(errors.As(err, &postgres) && (strings.HasPrefix(postgres.Code, "08") || postgres.Code == "57014")) {
+	if databaseUnavailable(err) || errors.Is(r.Context().Err(), context.DeadlineExceeded) {
 		w.Header().Set("Retry-After", "1")
 		fail(w, http.StatusServiceUnavailable, "database_unavailable")
 		return
@@ -159,6 +169,24 @@ func (s *Server) databaseError(w http.ResponseWriter, r *http.Request, err error
 	// Database details can contain a user's input.
 	s.log.Error("database request failed", "route", r.Pattern, "error_type", errorType(err))
 	fail(w, http.StatusInternalServerError, "internal_error")
+}
+
+func databaseUnavailable(err error) bool {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "57014", "53300", "57P01", "57P02", "57P03":
+			return true
+		default:
+			return strings.HasPrefix(pg.Code, "08")
+		}
+	}
+	var network *net.OpError
+	var dns *net.DNSError
+	return errors.As(err, &network) || errors.As(err, &dns) || pgconn.Timeout(err) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func errorType(err error) string {

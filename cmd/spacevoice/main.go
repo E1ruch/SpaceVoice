@@ -61,6 +61,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	app, err := api.New(pool, logger, api.Config{
+		TrustedProxy:  os.Getenv("TRUSTED_PROXY_IP"),
 		Origin:        strings.TrimRight(env("APP_ORIGIN", "http://localhost:3000"), "/"),
 		LiveKitURL:    os.Getenv("LIVEKIT_URL"),
 		LiveKitKey:    os.Getenv("LIVEKIT_API_KEY"),

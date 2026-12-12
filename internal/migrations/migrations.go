@@ -22,3 +22,17 @@ func Up(ctx context.Context, pool *pgxpool.Pool) error {
 	_, err = provider.Up(ctx)
 	return err
 }
+
+// MinimumVersion is a compatibility floor. Additive migrations may run
+// before older replicas have drained during a rolling deployment.
+const MinimumVersion = 2
+
+func Compatible(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
+	var ok bool
+	err := pool.QueryRow(ctx, `
+		SELECT COALESCE(max(version_id) FILTER (WHERE is_applied),0) >= $1
+		    AND to_regclass('messages') IS NOT NULL
+		    AND to_regclass('auth_limits') IS NOT NULL
+		FROM goose_db_version`, MinimumVersion).Scan(&ok)
+	return ok, err
+}

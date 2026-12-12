@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -107,47 +108,61 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, current s
 		fail(w, http.StatusBadRequest, "invalid_message")
 		return
 	}
-	ctx := r.Context()
+	m, created, err := s.AppendMessage(r.Context(), appendCommand{ChannelID: id, AuthorID: current.User.ID, ClientMessageID: input.ClientMessageID, Text: input.Text})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		fail(w, http.StatusNotFound, "channel_not_found")
+	case errors.Is(err, errMessageIDReused):
+		fail(w, http.StatusConflict, "message_id_reused")
+	case err != nil:
+		s.databaseError(w, r, err)
+	case created:
+		reply(w, http.StatusCreated, m)
+	default:
+		reply(w, http.StatusOK, m)
+	}
+}
+
+type appendCommand struct {
+	ChannelID, AuthorID, ClientMessageID, Text string
+}
+
+var errMessageIDReused = errors.New("message id reused")
+
+// AppendMessage returns the committed message and whether this call created it.
+// A retry after an uncertain commit must keep the original client message ID.
+func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (message, bool, error) {
+	id := input.ChannelID
 	tx, err := begin(ctx, s.db)
 	if err != nil {
-		s.databaseError(w, r, err)
-		return
+		return message{}, false, err
 	}
 	defer rollback(tx)
 	var lastSeq int64
 	err = tx.QueryRow(ctx, `
 		SELECT c.last_seq FROM channels c JOIN space_members m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 FOR UPDATE OF c`,
-		id, current.User.ID).Scan(&lastSeq)
-	if errors.Is(err, pgx.ErrNoRows) {
-		fail(w, http.StatusNotFound, "channel_not_found")
-		return
-	}
+		id, input.AuthorID).Scan(&lastSeq)
 	if err != nil {
-		s.databaseError(w, r, err)
-		return
+		return message{}, false, err
 	}
 	existing, err := readMessage(tx.QueryRow(ctx, "SELECT "+messageColumns+
 		" FROM messages WHERE channel_id=$1 AND author_id=$2 AND client_message_id=$3",
-		id, current.User.ID, input.ClientMessageID))
+		id, input.AuthorID, input.ClientMessageID))
 	if err == nil {
-		rollback(tx)
 		if existing.Text != input.Text {
-			fail(w, http.StatusConflict, "message_id_reused")
-		} else {
-			reply(w, http.StatusOK, existing)
+			return message{}, false, errMessageIDReused
 		}
-		return
+		return existing, false, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		s.databaseError(w, r, err)
-		return
+		return message{}, false, err
 	}
 	nextSeq := lastSeq + 1
 	created, err := readMessage(tx.QueryRow(ctx, `
 		INSERT INTO messages (channel_id, author_id, seq, client_message_id, body)
 		VALUES ($1, $2, $3, $4, $5) RETURNING `+messageColumns,
-		id, current.User.ID, nextSeq, input.ClientMessageID, input.Text))
+		id, input.AuthorID, nextSeq, input.ClientMessageID, input.Text))
 	if err == nil {
 		_, err = tx.Exec(ctx, "UPDATE channels SET last_seq=$2 WHERE id=$1", id, nextSeq)
 	}
@@ -158,8 +173,7 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, current s
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
-		s.databaseError(w, r, err)
-		return
+		return message{}, false, err
 	}
-	reply(w, http.StatusCreated, created)
+	return created, true, nil
 }

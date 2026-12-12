@@ -9,8 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -103,7 +103,41 @@ func (s *Server) authCapacity(w http.ResponseWriter, r *http.Request) bool {
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if !s.authLimits.allow(host, time.Now()) {
+	if peer, err := netip.ParseAddr(host); err == nil {
+		host = peer.Unmap().String()
+		if s.trustedProxy.IsValid() && peer.Unmap() == s.trustedProxy {
+			values := r.Header.Values("X-Real-IP")
+			if len(values) != 1 {
+				fail(w, http.StatusBadRequest, "invalid_client_ip")
+				return false
+			}
+			ip, err := netip.ParseAddr(values[0])
+			if err != nil || ip.Zone() != "" {
+				fail(w, http.StatusBadRequest, "invalid_client_ip")
+				return false
+			}
+			host = ip.Unmap().String()
+		}
+	}
+	return s.allowAuth(w, r, "ip:"+host)
+}
+
+// Each key has a one minute window shared by every replica. A blocked IP
+// cannot create account keys. Never store raw email addresses or IPs.
+func (s *Server) allowAuth(w http.ResponseWriter, r *http.Request, key string) bool {
+	sum := sha256.Sum256([]byte(key))
+	tag, err := s.db.Exec(r.Context(), `
+		INSERT INTO auth_limits AS a (key_hash, expires_at, attempts)
+		VALUES ($1, now() + interval '1 minute', 1)
+		ON CONFLICT (key_hash) DO UPDATE SET
+			attempts = CASE WHEN a.expires_at <= now() THEN 1 ELSE a.attempts + 1 END,
+			expires_at = CASE WHEN a.expires_at <= now() THEN excluded.expires_at ELSE a.expires_at END
+		WHERE a.expires_at <= now() OR a.attempts < 30`, sum[:])
+	if err != nil {
+		s.databaseError(w, r, err)
+		return false
+	}
+	if tag.RowsAffected() == 0 {
 		w.Header().Set("Retry-After", "60")
 		fail(w, http.StatusTooManyRequests, "auth_rate_limited")
 		return false
@@ -127,7 +161,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input registrationInput
-	if !readJSON(w, r, &input) || !checkCredentials(w, &input.authInput, 12) {
+	if !readJSON(w, r, &input) || !checkCredentials(w, &input.authInput, 12) || !s.allowAuth(w, r, "account:"+input.Email) {
 		return
 	}
 	input.DisplayName = strings.TrimSpace(input.DisplayName)
@@ -299,25 +333,4 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, current session)
 	s.hub.revoke(current.ID)
 	http.SetCookie(w, s.cookie("", time.Unix(1, 0).UTC()))
 	reply(w, http.StatusNoContent, nil)
-}
-
-type authLimiter struct {
-	mu    sync.Mutex
-	start time.Time
-	peers map[string]int
-}
-
-func (limit *authLimiter) allow(peer string, now time.Time) bool {
-	limit.mu.Lock()
-	defer limit.mu.Unlock()
-	if now.Sub(limit.start) >= time.Minute {
-		limit.start = now
-		limit.peers = make(map[string]int)
-	}
-	count := limit.peers[peer]
-	if count >= 30 || (count == 0 && len(limit.peers) >= 4096) {
-		return false
-	}
-	limit.peers[peer] = count + 1
-	return true
 }

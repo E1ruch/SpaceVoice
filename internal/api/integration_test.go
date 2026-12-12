@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,16 +60,44 @@ func TestChatAcrossReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	checkReady := func(want int) {
+		t.Helper()
+		probe := &Server{db: pool}
+		probe.hub.setReady(true)
+		w := httptest.NewRecorder()
+		probe.ready(w, httptest.NewRequest("GET", "/readyz", nil).WithContext(ctx))
+		if w.Code != want {
+			t.Fatalf("readyz: got %d, want %d", w.Code, want)
+		}
+	}
+	checkReady(503)
 	if err := migrations.Up(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 
+	checkReady(200)
+	// Keep the tables intact while simulating older and newer version markers.
+	for _, version := range []int{1, 3, 2} {
+		if _, err := pool.Exec(ctx, "UPDATE goose_db_version SET version_id=$1 WHERE id=(SELECT max(id) FROM goose_db_version)", version); err != nil {
+			t.Fatal(err)
+		}
+		if version < migrations.MinimumVersion {
+			checkReady(503)
+		} else {
+			checkReady(200)
+		}
+	}
+	otherPool, err := pgxpool.NewWithConfig(ctx, poolConfig.Copy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(otherPool.Close)
 	const origin = "http://localhost:3000"
 	const mediaSecret = "local-testing-only-secret-for-livekit"
 	config := Config{Origin: origin, LiveKitURL: "ws://localhost:7880", LiveKitKey: "dev-key", LiveKitSecret: mediaSecret}
 	first := testReplica(t, ctx, pool, config, schema+"_first")
 	eventListener := schema + "_second"
-	second := testReplica(t, ctx, pool, config, eventListener)
+	second := testReplica(t, ctx, otherPool, config, eventListener)
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +176,17 @@ func TestChatAcrossReplicas(t *testing.T) {
 
 	payload := map[string]string{"client_message_id": "66a24166-52a7-45be-ac28-d8da08775df6", "text": "Кто в голосовой?"}
 	var sent message
-	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusCreated, &sent)
+	results := parallelPosts(t, browser, [2]string{messagesURL, second + "/v1/channels/" + textID + "/messages"}, payload, [2]http.Header{browserHeaders, browserHeaders})
+	if results[0].status != 200 || results[1].status != 201 {
+		t.Fatalf("concurrent send: %+v", results)
+	}
+	if err := json.Unmarshal(results[1].body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	var replay message
+	if err := json.Unmarshal(results[0].body, &replay); err != nil || replay.ID != sent.ID || sent.ID == "" {
+		t.Fatalf("replayed message: %+v, %v", replay, err)
+	}
 	if got := takeEvent(t, ctx, conn); got.Type != "message.created" || got.Message == nil || got.Message.ID != sent.ID {
 		t.Fatalf("delivery across replicas: %+v", got)
 	}
@@ -182,6 +221,31 @@ func TestChatAcrossReplicas(t *testing.T) {
 		t.Fatalf("history gap: %+v", history)
 	}
 
+	// The ordered events above also act as a barrier for duplicate notifications.
+	var contenders [2]http.Header
+	for i := range contenders {
+		headers := http.Header{"X-SpaceVoice-Client": {"desktop"}}
+		credentials := map[string]string{"email": fmt.Sprintf("guest%d@example.test", i), "password": "another-password"}
+		callJSON(t, native, first+"/v1/auth/register", http.MethodPost, credentials, headers, 201, nil)
+		var auth struct {
+			Token string `json:"token"`
+		}
+		callJSON(t, native, first+"/v1/auth/login", http.MethodPost, credentials, headers, 200, &auth)
+		headers.Set("Authorization", "Bearer "+auth.Token)
+		contenders[i] = headers
+	}
+	callJSON(t, browser, spaceURL+"/invites", http.MethodPost, nil, browserHeaders, 201, &invite)
+	accepted := parallelPosts(t, native, [2]string{first + "/v1/invites/accept", second + "/v1/invites/accept"}, map[string]string{"code": invite["code"]}, contenders)
+	if accepted[0].status != 200 || accepted[1].status != 404 {
+		t.Fatalf("invite race: %+v", accepted)
+	}
+	callJSON(t, browser, spaceURL+"/members", http.MethodGet, nil, browserHeaders, 200, &people)
+	if len(people) != 3 {
+		t.Fatalf("expected one new member: %+v", people)
+	}
+
+	testSharedLimits(t, pool, otherPool, origin)
+
 	var media map[string]string
 	callJSON(t, native, voiceURL, http.MethodPost, nil, nativeHeaders, http.StatusOK, &media)
 	claims := &liveKitClaims{}
@@ -215,6 +279,21 @@ func TestChatAcrossReplicas(t *testing.T) {
 			if len(history) != 1 || history[0].ID != sent.ID {
 				t.Fatalf("message missing after recovery: %+v", history)
 			}
+			// End-to-end sample on a recovered connection, including POST and delivery.
+			before := otherPool.Stat().EmptyAcquireWaitTime()
+			var timings []time.Duration
+			for i := range 100 {
+				sample := map[string]string{"client_message_id": fmt.Sprintf("10000000-0000-4000-8000-%012d", i), "text": "latency"}
+				start := time.Now()
+				callJSON(t, browser, messagesURL, http.MethodPost, sample, browserHeaders, 201, &sent)
+				got := takeEvent(t, ctx, conn)
+				timings = append(timings, time.Since(start))
+				if got.Message == nil || got.Message.ID != sent.ID || got.Message.Seq != int64(19+i) {
+					t.Fatalf("unexpected event: %+v", got)
+				}
+			}
+			slices.Sort(timings)
+			t.Logf("100 sequential sends: p95=%v p99=%v replica pool wait=%v", timings[94], timings[98], otherPool.Stat().EmptyAcquireWaitTime()-before)
 			callJSON(t, native, first+"/v1/auth/logout", http.MethodPost, nil, nativeHeaders, http.StatusNoContent, nil)
 			expectDisconnect(t, ctx, conn)
 			break
@@ -324,4 +403,66 @@ func takeEvent(t *testing.T, ctx context.Context, conn *websocket.Conn) event {
 		t.Fatal(err)
 	}
 	return got
+}
+
+type postResult struct {
+	status int
+	body   []byte
+}
+
+func parallelPosts(t *testing.T, client *http.Client, urls [2]string, input any, headers [2]http.Header) [2]postResult {
+	t.Helper()
+	var results [2]postResult
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range urls {
+		wg.Go(func() {
+			<-start
+			body, status, err := call(client, urls[i], http.MethodPost, input, headers[i])
+			if err != nil {
+				t.Error(err)
+			}
+			results[i] = postResult{status, body}
+		})
+	}
+	close(start)
+	wg.Wait()
+	if results[0].status > results[1].status {
+		results[0], results[1] = results[1], results[0]
+	}
+	return results
+}
+
+func testSharedLimits(t *testing.T, first, second *pgxpool.Pool, origin string) {
+	t.Helper()
+	var replicas []*Server
+	for _, db := range []*pgxpool.Pool{first, second} {
+		s, err := New(db, slog.Default(), Config{Origin: origin, TrustedProxy: "192.0.2.1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		replicas = append(replicas, s)
+	}
+	check := func(i int, ip, email string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/v1/auth/login", nil)
+		r.RemoteAddr = "192.0.2.1:8080"
+		r.Header.Set("Origin", origin)
+		r.Header.Set("X-Real-IP", ip)
+		w := httptest.NewRecorder()
+		s := replicas[i%2]
+		if s.authCapacity(w, r) {
+			s.allowAuth(w, r, "account:"+email)
+		}
+		if w.Code != want {
+			t.Fatalf("attempt %d for %s: got %d want %d", i, ip, w.Code, want)
+		}
+	}
+	for i := range 30 {
+		check(i, "192.0.2.2", "test@example.test", 200)
+	}
+	check(30, "192.0.2.2", "other@example.test", 429)
+	check(31, "192.0.2.3", "test@example.test", 429)
+	check(32, "192.0.2.3", "other@example.test", 200)
+	check(33, "invalid", "other@example.test", 400)
 }
