@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart' show Dialog;
 import 'package:spacevoice/main.dart' as app;
 import 'package:spacevoice/src/api.dart';
 
@@ -33,7 +34,20 @@ void main() {
     await tester.enterText(find.byKey(const Key('password')), password);
     await tester.tap(find.byKey(const Key('submit-auth')));
     await waitFor(tester, find.text('Вступить по коду'));
-    await tester.tap(find.text('Вступить по коду'));
+    final addGroup = find.byTooltip('Добавить группу');
+    final openSidebar = find.byTooltip('Открыть каналы');
+    if (openSidebar.evaluate().isNotEmpty) {
+      await tester.tap(openSidebar);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(addGroup);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.text('Вступить по коду'),
+      ),
+    );
     await waitFor(tester, find.byKey(const Key('dialog-input')));
     await tester.enterText(find.byKey(const Key('dialog-input')), invite);
     await tester.tap(find.text('Вступить'));

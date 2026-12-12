@@ -6,6 +6,8 @@ import 'package:uuid/uuid.dart';
 
 import 'api.dart';
 import 'chat_feed.dart';
+import 'design_system/icons.dart';
+import 'group_action_dialog.dart';
 import 'models.dart';
 import 'style.dart';
 import 'voice.dart';
@@ -189,6 +191,18 @@ class _DashboardState extends State<Dashboard> {
       _error(error.label);
     } finally {
       if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _addGroup(BuildContext anchor, {required bool inDrawer}) async {
+    final choice = await showGroupActionDialog(anchor);
+    if (!mounted || choice == null) return;
+    if (inDrawer && anchor.mounted) Scaffold.of(anchor).closeDrawer();
+    switch (choice) {
+      case GroupAction.create:
+        await _createSpace();
+      case GroupAction.join:
+        await _joinSpace();
     }
   }
 
@@ -442,21 +456,23 @@ class _DashboardState extends State<Dashboard> {
                           icon: Avatar(space.name, size: 28),
                         ),
                       ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Добавить группу',
-                      icon: const Icon(Icons.add_rounded),
-                      onSelected: (choice) =>
-                          choice == 'create' ? _createSpace() : _joinSpace(),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(
-                          value: 'create',
-                          child: Text('Создать группу'),
+                    Builder(
+                      builder: (context) => IconButton(
+                        tooltip: 'Добавить группу',
+                        style: IconButton.styleFrom(
+                          foregroundColor: green,
+                          backgroundColor: Colors.white,
+                          fixedSize: const Size.square(45),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(13),
+                            side: const BorderSide(color: line),
+                          ),
                         ),
-                        PopupMenuItem(
-                          value: 'join',
-                          child: Text('Вступить по коду'),
-                        ),
-                      ],
+                        onPressed: _working
+                            ? null
+                            : () => _addGroup(context, inDrawer: inDrawer),
+                        icon: const Icon(SpaceIcons.add, size: 23),
+                      ),
                     ),
                   ],
                 ),
