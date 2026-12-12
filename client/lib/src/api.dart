@@ -21,13 +21,15 @@ class ApiException implements Exception {
     'invalid_session' => 'Сессия истекла. Войдите снова.',
     'invalid_origin' => 'Откройте веб-версию по адресу SpaceVoice.',
     'invite_not_found' => 'Приглашение истекло или уже использовано.',
-    'already_member' => 'Вы уже состоите в этой группе.',
-    'owner_required' => 'Это действие доступно владельцу группы.',
+    'already_member' => 'Вы уже на этом сервере.',
+    'owner_required' => 'Это действие доступно владельцу сервера.',
     'channel_exists' => 'Канал с таким названием уже есть.',
     'channel_not_found' => 'Канал недоступен.',
     'voice_unavailable' => 'Медиасервер пока недоступен.',
     'auth_rate_limited' => 'Слишком много попыток. Попробуйте через минуту.',
     'unreachable' => 'Нет связи с сервером. Попробуйте ещё раз.',
+    'invalid_logo' =>
+      'Не удалось сохранить логотип. Выберите другое изображение.',
     'invalid_name' || 'invalid_channel' => 'Укажите название до 80 символов.',
     _ => status >= 500 ? 'Сервер временно недоступен.' : 'Запрос не выполнен.',
   };
@@ -84,9 +86,14 @@ class SpaceVoiceApi {
   Future<List<Space>> spaces() =>
       _pages('/v1/spaces', Space.fromJson, (space) => space.id);
 
-  Future<Space> createSpace(String name) async => Space.fromJson(
-    await _request('POST', '/v1/spaces', body: {'name': name}) as Json,
-  );
+  Future<Space> createSpace(String name, {Uint8List? logo}) async =>
+      Space.fromJson(
+        await _request(
+          'POST',
+          '/v1/spaces',
+          body: {'name': name, if (logo != null) 'logo': base64Encode(logo)},
+        ) as Json,
+      );
 
   Future<List<Channel>> channels(String spaceId) => _pages(
     '/v1/spaces/$spaceId/channels',

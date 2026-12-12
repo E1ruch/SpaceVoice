@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"net/http"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ type space struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Role string `json:"role"`
+	Logo []byte `json:"logo,omitempty"`
 }
 
 type channel struct {
@@ -84,7 +87,7 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT s.id, s.name, m.role FROM space_members m JOIN spaces s ON s.id=m.space_id
+		SELECT s.id, s.name, m.role, s.logo FROM space_members m JOIN spaces s ON s.id=m.space_id
 		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
 		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
 	if err != nil {
@@ -99,11 +102,35 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 	reply(w, http.StatusOK, items)
 }
 
+// Only store freshly encoded thumbnails, never original files or metadata.
+func normalizeLogo(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 96 || cfg.Height != 96 {
+		return nil, errors.New("invalid logo")
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	if buf.Len() > 48<<10 {
+		return nil, errors.New("oversize logo")
+	}
+	return buf.Bytes(), nil
+}
+
 func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current session) {
 	var input struct {
 		Name string `json:"name"`
+		Logo []byte `json:"logo"`
 	}
-	if !readJSON(w, r, &input) {
+	if !readJSONLimit(w, r, &input, 68<<10) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -111,10 +138,15 @@ func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current ses
 		fail(w, http.StatusBadRequest, "invalid_name")
 		return
 	}
-	result := space{Name: input.Name, Role: "owner"}
-	err := s.db.QueryRow(r.Context(), `
+	logo, err := normalizeLogo(input.Logo)
+	if err != nil {
+		fail(w, http.StatusBadRequest, "invalid_logo")
+		return
+	}
+	result := space{Name: input.Name, Role: "owner", Logo: logo}
+	err = s.db.QueryRow(r.Context(), `
 		WITH created AS (
-			INSERT INTO spaces (name) VALUES ($1) RETURNING id
+			INSERT INTO spaces (name,logo) VALUES ($1,$3) RETURNING id
 		), owner AS (
 			INSERT INTO space_members (space_id, user_id, role)
 			SELECT id, $2, 'owner' FROM created
@@ -123,7 +155,7 @@ func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current ses
 			SELECT id, 'text', 'общий' FROM created
 			UNION ALL SELECT id, 'voice', 'Голосовая' FROM created
 		)
-		SELECT id FROM created`, input.Name, current.User.ID).Scan(&result.ID)
+		SELECT id FROM created`, input.Name, current.User.ID, logo).Scan(&result.ID)
 	if err != nil {
 		s.databaseError(w, r, err)
 		return

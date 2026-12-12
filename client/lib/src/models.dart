@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 typedef Json = Map<String, dynamic>;
 
 class Account {
@@ -15,12 +18,14 @@ class Account {
 }
 
 class Space {
-  const Space(this.id, this.name, this.role);
+  const Space(this.id, this.name, this.role, [this.logo]);
+  final Uint8List? logo;
   Space.fromJson(Json json)
     : this(
         json['id'] as String,
         json['name'] as String,
         json['role'] as String,
+        json['logo'] == null ? null : base64Decode(json['logo'] as String),
       );
 
   final String id;

@@ -77,7 +77,7 @@ func TestChatAcrossReplicas(t *testing.T) {
 
 	checkReady(200)
 	// Keep the tables intact while simulating older and newer version markers.
-	for _, version := range []int{1, 3, 2} {
+	for _, version := range []int{migrations.MinimumVersion - 1, migrations.MinimumVersion + 1, migrations.MinimumVersion} {
 		if _, err := pool.Exec(ctx, "UPDATE goose_db_version SET version_id=$1 WHERE id=(SELECT max(id) FROM goose_db_version)", version); err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,12 @@ func TestChatAcrossReplicas(t *testing.T) {
 	var group space
 	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]string{"name": "Орбита"},
 		http.Header{"Origin": {"https://foreign.example"}}, http.StatusForbidden, nil)
-	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]string{"name": "Орбита"}, browserHeaders, http.StatusCreated, &group)
+	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]any{"name": "Орбита", "logo": testLogo(t, 96)}, browserHeaders, http.StatusCreated, &group)
+	var spaces []space
+	callJSON(t, browser, second+"/v1/spaces", http.MethodGet, nil, browserHeaders, 200, &spaces)
+	if len(spaces) != 1 || len(group.Logo) == 0 || !bytes.Equal(spaces[0].Logo, group.Logo) {
+		t.Fatal("logo not preserved across replicas")
+	}
 	var channels []channel
 	spaceURL := first + "/v1/spaces/" + group.ID
 	callJSON(t, browser, spaceURL+"/channels", http.MethodGet, nil, browserHeaders, http.StatusOK, &channels)

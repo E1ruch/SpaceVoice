@@ -133,7 +133,7 @@ class _DashboardState extends State<Dashboard> {
       _error(
         error is ApiException
             ? error.label
-            : 'Не удалось загрузить каналы группы.',
+            : 'Не удалось загрузить каналы сервера.',
         retry: () => _selectSpace(space),
       );
     } finally {
@@ -194,43 +194,22 @@ class _DashboardState extends State<Dashboard> {
     }
   }
 
-  Future<void> _addGroup(BuildContext anchor, {required bool inDrawer}) async {
-    final choice = await showGroupActionDialog(anchor);
-    if (!mounted || choice == null) return;
+  Future<void> _addGroup(
+    BuildContext anchor, {
+    required bool inDrawer,
+    GroupAction initial = GroupAction.menu,
+  }) async {
+    final id = await showGroupActionDialog(
+      anchor,
+      initial: initial,
+      submit: (action, value, logo) async {
+        if (action == GroupAction.join) return widget.api.acceptInvite(value);
+        return (await widget.api.createSpace(value, logo: logo)).id;
+      },
+    );
+    if (!mounted || id == null) return;
     if (inDrawer && anchor.mounted) Scaffold.of(anchor).closeDrawer();
-    switch (choice) {
-      case GroupAction.create:
-        await _createSpace();
-      case GroupAction.join:
-        await _joinSpace();
-    }
-  }
-
-  Future<void> _createSpace() async {
-    final name = await _ask(
-      title: 'Новая группа',
-      label: 'Название группы',
-      action: 'Создать',
-    );
-    if (!mounted || name == null) return;
-    await _action(() async {
-      final space = await widget.api.createSpace(name);
-      if (mounted) await _loadSpaces(selectId: space.id);
-    });
-  }
-
-  Future<void> _joinSpace() async {
-    final code = await _ask(
-      title: 'Вступить в группу',
-      label: 'Код приглашения',
-      action: 'Вступить',
-      maxLength: 100,
-    );
-    if (!mounted || code == null) return;
-    await _action(() async {
-      final id = await widget.api.acceptInvite(code);
-      if (mounted) await _loadSpaces(selectId: id);
-    });
+    await _loadSpaces(selectId: id);
   }
 
   Future<void> _invite() async {
@@ -242,7 +221,7 @@ class _DashboardState extends State<Dashboard> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: const Text('Приглашение в группу'),
+          title: const Text('Приглашение на сервер'),
           content: SizedBox(
             width: 420,
             child: Column(
@@ -453,12 +432,22 @@ class _DashboardState extends State<Dashboard> {
                             ),
                           ),
                           onPressed: () => _selectSpace(space),
-                          icon: Avatar(space.name, size: 28),
+                          icon: space.logo == null
+                              ? Avatar(space.name, size: 28)
+                              : ClipRRect(
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: Image.memory(
+                                    space.logo!,
+                                    width: 30,
+                                    height: 30,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
                         ),
                       ),
                     Builder(
                       builder: (context) => IconButton(
-                        tooltip: 'Добавить группу',
+                        tooltip: 'Добавить сервер',
                         style: IconButton.styleFrom(
                           foregroundColor: green,
                           backgroundColor: Colors.white,
@@ -540,7 +529,7 @@ class _DashboardState extends State<Dashboard> {
         ],
         Expanded(
           child: Text(
-            _space?.name ?? 'Мои группы',
+            _space?.name ?? 'Мои серверы',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -723,23 +712,28 @@ class _DashboardState extends State<Dashboard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 16),
-                  _banner(
-                    'Ваша первая группа',
-                    'Каналы для переписки и голоса',
-                  ),
+                  _banner('Ваш первый сервер', 'Каналы для переписки и голоса'),
                   const SizedBox(height: 18),
                   Wrap(
                     spacing: 10,
                     runSpacing: 10,
                     children: [
                       FilledButton.icon(
-                        onPressed: _working ? null : _createSpace,
+                        onPressed: _working
+                            ? null
+                            : () => _addGroup(context, inDrawer: false),
                         icon: const Icon(Icons.add_rounded),
-                        label: const Text('Создать группу'),
+                        label: const Text('Создать сервер'),
                       ),
                       OutlinedButton(
-                        onPressed: _working ? null : _joinSpace,
-                        child: const Text('Вступить по коду'),
+                        onPressed: _working
+                            ? null
+                            : () => _addGroup(
+                                context,
+                                inDrawer: false,
+                                initial: GroupAction.join,
+                              ),
+                        child: const Text('Присоединиться к серверу'),
                       ),
                     ],
                   ),
@@ -1080,11 +1074,11 @@ class _DashboardState extends State<Dashboard> {
               ),
             const Divider(height: 18),
           ],
-          _peopleHeader('В группе · ${visibleMembers.length}'),
+          _peopleHeader('На сервере · ${visibleMembers.length}'),
           for (final member in visibleMembers)
             _person(
               member.name,
-              member.role == 'owner' ? 'Владелец группы' : 'Участник',
+              member.role == 'owner' ? 'Владелец сервера' : 'Участник',
             ),
         ],
       ),

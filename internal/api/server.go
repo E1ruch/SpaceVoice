@@ -203,12 +203,16 @@ func conflict(err error) bool {
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, value any) bool {
+	return readJSONLimit(w, r, value, 16<<10)
+}
+
+func readJSONLimit(w http.ResponseWriter, r *http.Request, value any, limitBytes int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "json_required")
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, limitBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err = decoder.Decode(value); err == nil {

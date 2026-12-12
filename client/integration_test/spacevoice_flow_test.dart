@@ -33,8 +33,8 @@ void main() {
     );
     await tester.enterText(find.byKey(const Key('password')), password);
     await tester.tap(find.byKey(const Key('submit-auth')));
-    await waitFor(tester, find.text('Вступить по коду'));
-    final addGroup = find.byTooltip('Добавить группу');
+    await waitFor(tester, find.text('Присоединиться к серверу'));
+    final addGroup = find.byTooltip('Добавить сервер');
     final openSidebar = find.byTooltip('Открыть каналы');
     if (openSidebar.evaluate().isNotEmpty) {
       await tester.tap(openSidebar);
@@ -45,7 +45,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(Dialog),
-        matching: find.text('Вступить по коду'),
+        matching: find.text('Присоединиться к серверу'),
       ),
     );
     await waitFor(tester, find.byKey(const Key('dialog-input')));
