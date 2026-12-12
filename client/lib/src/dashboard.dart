@@ -1,0 +1,1184 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:uuid/uuid.dart';
+
+import 'api.dart';
+import 'chat_feed.dart';
+import 'models.dart';
+import 'style.dart';
+import 'voice.dart';
+
+class Dashboard extends StatefulWidget {
+  const Dashboard({
+    super.key,
+    required this.api,
+    required this.account,
+    required this.onLogout,
+  });
+
+  final SpaceVoiceApi api;
+  final Account account;
+  final Future<void> Function() onLogout;
+
+  @override
+  State<Dashboard> createState() => _DashboardState();
+}
+
+class _DashboardState extends State<Dashboard> {
+  final _draft = TextEditingController();
+  final _draftFocus = FocusNode();
+  final _scroll = ScrollController();
+  late final VoiceController _voice = VoiceController(widget.api);
+  List<Space> _spaces = [];
+  List<Channel> _channels = [];
+  Map<String, Member> _members = {};
+  Space? _space;
+  ChatFeed? _feed;
+  bool _loading = true;
+  bool _loadingSpace = false;
+  bool _working = false;
+  int _spaceGeneration = 0;
+  int _groupsGeneration = 0;
+  ChatFeed? _sendingFeed;
+  ({String text, String id})? _pendingMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _voice.addListener(_refresh);
+    unawaited(_loadSpaces());
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _feedChanged() {
+    final atBottom = !_scroll.hasClients || _scroll.position.extentAfter < 72;
+    _refresh();
+    if (atBottom) _scrollToLatest();
+  }
+
+  void _scrollToLatest() {
+    final feed = _feed;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && identical(feed, _feed) && _scroll.hasClients) {
+        _scroll.jumpTo(_scroll.position.maxScrollExtent);
+      }
+    });
+  }
+
+  Future<void> _loadSpaces({String? selectId}) async {
+    final request = ++_groupsGeneration;
+    try {
+      final spaces = await widget.api.spaces();
+      if (!mounted || request != _groupsGeneration) return;
+      final previous = selectId ?? _space?.id;
+      spaces.sort((a, b) => a.name.compareTo(b.name));
+      setState(() {
+        _spaces = spaces;
+        _loading = false;
+      });
+      if (spaces.isNotEmpty) {
+        final selection =
+            spaces.where((space) => space.id == previous).firstOrNull ??
+            spaces.first;
+        await _selectSpace(selection);
+      }
+    } on ApiException catch (error) {
+      if (!mounted || request != _groupsGeneration) return;
+      setState(() => _loading = false);
+      _error(error.label, retry: _loadSpaces);
+    }
+  }
+
+  Future<void> _selectSpace(Space space) async {
+    final generation = ++_spaceGeneration;
+    final previous = _space?.id == space.id ? _feed?.channel.id : null;
+    if (_space?.id != space.id) {
+      _replaceFeed(null);
+      _channels = [];
+      _members = {};
+    }
+    setState(() {
+      _space = space;
+      _loadingSpace = true;
+    });
+    try {
+      final channelsFuture = widget.api.channels(space.id);
+      final membersFuture = widget.api.members(space.id);
+      final (channels, members) = await (channelsFuture, membersFuture).wait;
+      if (!mounted || generation != _spaceGeneration) return;
+      channels.sort((a, b) {
+        if (a.name == 'общий' && !a.isVoice) {
+          return b.name == 'общий' && !b.isVoice ? 0 : -1;
+        }
+        if (b.name == 'общий' && !b.isVoice) return 1;
+        return a.name.compareTo(b.name);
+      });
+      _channels = channels;
+      _members = {for (final member in members) member.id: member};
+      _replaceFeed(
+        channels
+                .where((channel) => channel.id == previous && !channel.isVoice)
+                .firstOrNull ??
+            channels.where((channel) => !channel.isVoice).firstOrNull,
+      );
+    } catch (error) {
+      if (!mounted || generation != _spaceGeneration) return;
+      _error(
+        error is ApiException
+            ? error.label
+            : 'Не удалось загрузить каналы группы.',
+        retry: () => _selectSpace(space),
+      );
+    } finally {
+      if (mounted && generation == _spaceGeneration) {
+        setState(() => _loadingSpace = false);
+      }
+    }
+  }
+
+  void _replaceFeed(Channel? channel) {
+    if (_feed?.channel.id == channel?.id) return;
+    _feed?.dispose();
+    _feed = channel == null
+        ? null
+        : (ChatFeed(widget.api, channel)..addListener(_feedChanged));
+    _draft.clear();
+    _pendingMessage = null;
+  }
+
+  void _error(String message, {VoidCallback? retry}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: retry == null
+              ? null
+              : SnackBarAction(label: 'Повторить', onPressed: retry),
+        ),
+      );
+  }
+
+  Future<String?> _ask({
+    required String title,
+    required String label,
+    required String action,
+    int maxLength = 80,
+  }) => showDialog<String>(
+    context: context,
+    builder: (_) => _TextDialog(
+      title: title,
+      label: label,
+      action: action,
+      maxLength: maxLength,
+    ),
+  );
+
+  Future<void> _action(Future<void> Function() run) async {
+    if (_working) return;
+    setState(() => _working = true);
+    try {
+      await run();
+    } on ApiException catch (error) {
+      _error(error.label);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Future<void> _createSpace() async {
+    final name = await _ask(
+      title: 'Новая группа',
+      label: 'Название группы',
+      action: 'Создать',
+    );
+    if (!mounted || name == null) return;
+    await _action(() async {
+      final space = await widget.api.createSpace(name);
+      if (mounted) await _loadSpaces(selectId: space.id);
+    });
+  }
+
+  Future<void> _joinSpace() async {
+    final code = await _ask(
+      title: 'Вступить в группу',
+      label: 'Код приглашения',
+      action: 'Вступить',
+      maxLength: 100,
+    );
+    if (!mounted || code == null) return;
+    await _action(() async {
+      final id = await widget.api.acceptInvite(code);
+      if (mounted) await _loadSpaces(selectId: id);
+    });
+  }
+
+  Future<void> _invite() async {
+    final space = _space;
+    if (space == null) return;
+    await _action(() async {
+      final code = await widget.api.createInvite(space.id);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Приглашение в группу'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Передайте код другу. Код действует сутки и используется один раз.',
+                ),
+                const SizedBox(height: 15),
+                SelectableText(code, key: const Key('invite-code')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Закрыть'),
+            ),
+            FilledButton.icon(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: code));
+                if (context.mounted) Navigator.pop(context);
+              },
+              icon: const Icon(Icons.copy_rounded, size: 17),
+              label: const Text('Копировать код'),
+            ),
+          ],
+        ),
+      );
+    });
+  }
+
+  Future<void> _createChannel(String kind) async {
+    final space = _space;
+    if (space == null) return;
+    final name = await _ask(
+      title: kind == 'text' ? 'Новый текстовый канал' : 'Новый голосовой канал',
+      label: 'Название канала',
+      action: 'Создать',
+    );
+    if (!mounted || name == null) return;
+    await _action(() async {
+      final channel = await widget.api.createChannel(space.id, name, kind);
+      if (!mounted || _space?.id != space.id) return;
+      await _selectSpace(space);
+      if (mounted && _space?.id == space.id && !channel.isVoice) {
+        setState(() => _replaceFeed(channel));
+      }
+    });
+  }
+
+  Future<void> _reloadMembers() async {
+    final space = _space;
+    if (space == null) return;
+    try {
+      final members = await widget.api.members(space.id);
+      if (mounted && _space?.id == space.id) {
+        setState(
+          () => _members = {for (final member in members) member.id: member},
+        );
+      }
+    } on ApiException catch (error) {
+      _error(error.label);
+    }
+  }
+
+  Future<void> _send() async {
+    final feed = _feed;
+    final text = _draft.text.trim();
+    if (text.isEmpty || feed == null || _sendingFeed != null) return;
+    final pending = _pendingMessage;
+    final clientId = pending?.text == text ? pending!.id : const Uuid().v4();
+    _pendingMessage = (text: text, id: clientId);
+    setState(() => _sendingFeed = feed);
+    try {
+      await feed.send(text, clientId);
+      if (!mounted || _feed != feed) return;
+      if (_draft.text.trim() == text) _draft.clear();
+      _pendingMessage = null;
+      _draftFocus.requestFocus();
+      _scrollToLatest();
+    } on ApiException catch (error) {
+      if (_feed == feed) _error(error.label);
+    } finally {
+      if (mounted) setState(() => _sendingFeed = null);
+    }
+  }
+
+  String _name(String id) => id == widget.account.id
+      ? widget.account.name
+      : _members[id]?.name ?? 'Участник';
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final showChannels = constraints.maxWidth >= 740;
+      final showMembers = constraints.maxWidth >= 1110 && _space != null;
+      return Scaffold(
+        drawer: showChannels
+            ? null
+            : Drawer(width: 318, child: _navigation(inDrawer: true)),
+        endDrawer: showMembers || _space == null
+            ? null
+            : Drawer(width: 286, child: _peoplePane()),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _topBar(showChannels, showMembers),
+              Expanded(
+                child: Row(
+                  children: [
+                    if (showChannels)
+                      SizedBox(width: 306, child: _navigation()),
+                    Expanded(child: _center()),
+                    if (showMembers) SizedBox(width: 246, child: _peoplePane()),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+
+  Widget _topBar(bool showChannels, bool showMembers) => Container(
+    height: 58,
+    padding: const EdgeInsets.symmetric(horizontal: 20),
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      border: Border(bottom: BorderSide(color: line)),
+    ),
+    child: Row(
+      children: [
+        if (!showChannels)
+          Builder(
+            builder: (context) => IconButton(
+              tooltip: 'Открыть каналы',
+              onPressed: () => Scaffold.of(context).openDrawer(),
+              icon: const Icon(Icons.menu_rounded),
+            ),
+          ),
+        const Wordmark(),
+        const Spacer(),
+        if (!showMembers && _space != null)
+          Builder(
+            builder: (context) => IconButton(
+              tooltip: 'Открыть участников',
+              onPressed: () => Scaffold.of(context).openEndDrawer(),
+              icon: const Icon(Icons.group_outlined),
+            ),
+          ),
+        PopupMenuButton<String>(
+          tooltip: 'Меню аккаунта',
+          onSelected: (_) => _action(widget.onLogout),
+          itemBuilder: (_) => [
+            PopupMenuItem(enabled: false, child: Text(widget.account.email)),
+            const PopupMenuItem(value: 'logout', child: Text('Выйти')),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Avatar(widget.account.name, size: 32),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _navigation({bool inDrawer = false}) => Container(
+    decoration: const BoxDecoration(
+      color: canvas,
+      border: Border(right: BorderSide(color: line)),
+    ),
+    child: Row(
+      children: [
+        Container(
+          width: 67,
+          decoration: const BoxDecoration(
+            color: rail,
+            border: Border(right: BorderSide(color: line)),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 13,
+                  ),
+                  children: [
+                    for (final space in _spaces)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: IconButton(
+                          tooltip: space.name,
+                          isSelected: _space?.id == space.id,
+                          style: IconButton.styleFrom(
+                            backgroundColor: _space?.id == space.id
+                                ? mint
+                                : Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(13),
+                            ),
+                            fixedSize: const Size.square(45),
+                            side: BorderSide(
+                              color: _space?.id == space.id ? green : line,
+                            ),
+                          ),
+                          onPressed: () => _selectSpace(space),
+                          icon: Avatar(space.name, size: 28),
+                        ),
+                      ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Добавить группу',
+                      icon: const Icon(Icons.add_rounded),
+                      onSelected: (choice) =>
+                          choice == 'create' ? _createSpace() : _joinSpace(),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'create',
+                          child: Text('Создать группу'),
+                        ),
+                        PopupMenuItem(
+                          value: 'join',
+                          child: Text('Вступить по коду'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Avatar(widget.account.name, size: 34),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Column(
+            children: [
+              _spaceHeading(),
+              const Divider(height: 1),
+              Expanded(
+                child: _loadingSpace && _channels.isEmpty
+                    ? const Center(child: CircularProgressIndicator())
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(10, 12, 10, 16),
+                        children: [
+                          if (_space != null) ...[
+                            _section('Текстовые каналы', 'text'),
+                            for (final channel in _channels.where(
+                              (channel) => !channel.isVoice,
+                            ))
+                              _channelTile(channel, inDrawer),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 9),
+                              child: Divider(height: 1),
+                            ),
+                            _section('Голосовые каналы', 'voice'),
+                            for (final channel in _channels.where(
+                              (channel) => channel.isVoice,
+                            ))
+                              _channelTile(channel, inDrawer),
+                          ],
+                        ],
+                      ),
+              ),
+              if (_voice.channel != null) _voiceControls(),
+              if (_voice.error case final error?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Text(
+                    error,
+                    style: const TextStyle(color: red, fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _spaceHeading() => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+    child: Row(
+      children: [
+        if (_space != null) ...[
+          const Icon(Icons.park_rounded, color: green, size: 24),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Text(
+            _space?.name ?? 'Мои группы',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: ink,
+              fontWeight: FontWeight.w800,
+              fontSize: 17,
+            ),
+          ),
+        ),
+        if (_space?.role == 'owner')
+          IconButton(
+            tooltip: 'Пригласить друга',
+            onPressed: _working ? null : _invite,
+            icon: const Icon(Icons.person_add_alt_1_outlined, size: 20),
+          ),
+      ],
+    ),
+  );
+
+  Widget _section(String name, String kind) => SizedBox(
+    height: 33,
+    child: Row(
+      children: [
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            name.toUpperCase(),
+            style: const TextStyle(
+              color: muted,
+              fontSize: 11,
+              letterSpacing: .55,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+        if (_space?.role == 'owner')
+          IconButton(
+            tooltip: kind == 'text'
+                ? 'Добавить текстовый канал'
+                : 'Добавить голосовой канал',
+            onPressed: _working ? null : () => _createChannel(kind),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.add, size: 17),
+          ),
+      ],
+    ),
+  );
+
+  Widget _channelTile(Channel channel, bool inDrawer) {
+    final active = channel.isVoice
+        ? _voice.channel?.id == channel.id
+        : _feed?.channel.id == channel.id;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(9),
+      child: ListTile(
+        leading: Icon(
+          channel.isVoice ? Icons.volume_up_outlined : Icons.tag_rounded,
+          size: 20,
+          color: active ? green : muted,
+        ),
+        minTileHeight: 40,
+        title: Text(
+          channel.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            fontSize: 14,
+          ),
+        ),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+        horizontalTitleGap: 8,
+        selected: active,
+        selectedTileColor: mint,
+        selectedColor: ink,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        trailing: active && channel.isVoice && _voice.connected
+            ? Text(
+                '${_voice.participants.length}',
+                style: const TextStyle(color: green, fontSize: 12),
+              )
+            : null,
+        onTap: channel.isVoice && _voice.connecting
+            ? null
+            : () {
+                if (channel.isVoice) {
+                  unawaited(_voice.join(channel));
+                } else {
+                  setState(() => _replaceFeed(channel));
+                }
+                if (inDrawer) Navigator.of(context).pop();
+              },
+      ),
+    );
+  }
+
+  Widget _voiceControls() => Container(
+    key: const Key('voice-controls'),
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 9),
+    margin: const EdgeInsets.fromLTRB(9, 0, 9, 11),
+    decoration: BoxDecoration(
+      color: mint,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.graphic_eq_rounded, color: green, size: 19),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _voice.connected
+                    ? 'Голос подключён'
+                    : _voice.reconnecting
+                    ? 'Переподключение'
+                    : 'Подключение…',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(25, 2, 0, 4),
+          child: Text(
+            _voice.channel!.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: muted, fontSize: 12),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (_voice.needsAudio)
+              IconButton(
+                tooltip: 'Включить звук',
+                onPressed: _voice.enableAudio,
+                icon: const Icon(Icons.headphones_outlined, size: 20),
+              ),
+            IconButton(
+              tooltip: _voice.microphone
+                  ? 'Выключить микрофон'
+                  : 'Включить микрофон',
+              onPressed: _voice.connected && !_voice.changingMic
+                  ? _voice.toggleMicrophone
+                  : null,
+              icon: Icon(
+                _voice.microphone ? Icons.mic_rounded : Icons.mic_off_outlined,
+                size: 20,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Покинуть голосовой канал',
+              onPressed: _voice.connecting ? null : _voice.leave,
+              icon: const Icon(Icons.call_end_rounded, size: 21, color: red),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _center() {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    final space = _space;
+    if (space == null) {
+      return LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          padding: const EdgeInsets.all(22),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 16),
+                  _banner(
+                    'Ваша первая группа',
+                    'Каналы для переписки и голоса',
+                  ),
+                  const SizedBox(height: 18),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _working ? null : _createSpace,
+                        icon: const Icon(Icons.add_rounded),
+                        label: const Text('Создать группу'),
+                      ),
+                      OutlinedButton(
+                        onPressed: _working ? null : _joinSpace,
+                        child: const Text('Вступить по коду'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final feed = _feed;
+    return ColoredBox(
+      color: Colors.white,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 54,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: line)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.tag, color: muted, size: 21),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    feed?.channel.name ?? 'Каналы',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (feed != null && !feed.connected && !feed.loading)
+                  const Tooltip(
+                    message: 'Восстановление соединения',
+                    child: Icon(
+                      Icons.cloud_off_outlined,
+                      color: muted,
+                      size: 18,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: feed == null
+                ? Center(
+                    child: _loadingSpace
+                        ? const CircularProgressIndicator()
+                        : const Text(
+                            'Выберите текстовый канал.',
+                            style: TextStyle(color: muted),
+                          ),
+                  )
+                : _conversation(feed, space),
+          ),
+          if (feed != null) _composer(feed),
+        ],
+      ),
+    );
+  }
+
+  Widget _banner(String title, String subtitle) => ClipRRect(
+    borderRadius: BorderRadius.circular(13),
+    child: SizedBox(
+      height: 185,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          const ColoredBox(color: darkGreen),
+          Image.asset(forestImage, fit: BoxFit.cover),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Colors.transparent, Color(0xb90a231a)],
+                stops: [.28, 1],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 23,
+            right: 16,
+            bottom: 20,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 30,
+                    height: 1.03,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -.7,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: Color(0xffe6f4ee),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _conversation(ChatFeed feed, Space space) {
+    final messages = feed.messages;
+    final content = <Widget>[
+      _banner(space.name, '# ${feed.channel.name}'),
+      const SizedBox(height: 16),
+      if (feed.canLoadEarlier)
+        Center(
+          child: TextButton(
+            onPressed: feed.loadingEarlier
+                ? null
+                : () async {
+                    try {
+                      await feed.loadEarlier();
+                    } on ApiException catch (error) {
+                      _error(error.label);
+                    }
+                  },
+            child: Text(
+              feed.loadingEarlier
+                  ? 'Загрузка…'
+                  : 'Показать предыдущие сообщения',
+            ),
+          ),
+        ),
+      if (messages.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 28, bottom: 90),
+          child: Center(
+            child: feed.loading
+                ? const CircularProgressIndicator()
+                : Text(
+                    feed.failure ??
+                        'Здесь пока тихо. Напишите первое сообщение.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: muted),
+                  ),
+          ),
+        ),
+    ];
+    return CustomScrollView(
+      key: ValueKey(feed.channel.id),
+      controller: _scroll,
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+          sliver: SliverList.list(children: content),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+          sliver: SliverList.builder(
+            itemCount: messages.length,
+            itemBuilder: (_, index) {
+              final item = messages[index];
+              final previous = index == 0 ? null : messages[index - 1];
+              final showDay =
+                  previous == null ||
+                  !DateUtils.isSameDay(item.createdAt, previous.createdAt);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [if (showDay) _date(item.createdAt), _message(item)],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _date(DateTime date) {
+    final label = DateUtils.isSameDay(date, DateTime.now())
+        ? 'Сегодня'
+        : '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+    return Row(
+      children: [
+        const Expanded(child: Divider()),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const Expanded(child: Divider()),
+      ],
+    );
+  }
+
+  Widget _message(Message message) {
+    final name = _name(message.authorId);
+    final stamp =
+        '${message.createdAt.hour.toString().padLeft(2, '0')}:${message.createdAt.minute.toString().padLeft(2, '0')}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Avatar(name, size: 38),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 9,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      name,
+                      style: const TextStyle(
+                        color: ink,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
+                      ),
+                    ),
+                    Text(
+                      stamp,
+                      style: const TextStyle(color: muted, fontSize: 11),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                SelectableText(
+                  message.text,
+                  style: const TextStyle(
+                    color: ink,
+                    height: 1.38,
+                    fontSize: 14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _composer(ChatFeed feed) => Container(
+    decoration: const BoxDecoration(
+      border: Border(top: BorderSide(color: line)),
+    ),
+    padding: const EdgeInsets.fromLTRB(18, 11, 18, 12),
+    child: Row(
+      children: [
+        Expanded(
+          child: TextField(
+            key: const Key('message-input'),
+            controller: _draft,
+            focusNode: _draftFocus,
+            textInputAction: TextInputAction.send,
+            maxLength: 2000,
+            onSubmitted: (_) => _send(),
+            decoration: InputDecoration(
+              hintText: 'Написать в #${feed.channel.name}',
+              counterText: '',
+            ),
+          ),
+        ),
+        const SizedBox(width: 9),
+        IconButton.filled(
+          key: const Key('send-message'),
+          onPressed: _sendingFeed == null ? _send : null,
+          tooltip: 'Отправить',
+          icon: const Icon(Icons.send_rounded, size: 19),
+        ),
+      ],
+    ),
+  );
+
+  Widget _peoplePane() {
+    final visibleMembers = _members.values.toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    return Container(
+      decoration: const BoxDecoration(
+        color: canvas,
+        border: Border(left: BorderSide(color: line)),
+      ),
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 11, 13, 18),
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Участники',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Обновить участников',
+                onPressed: _reloadMembers,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+              ),
+            ],
+          ),
+          const Divider(height: 13),
+          if (_voice.channel != null) ...[
+            _peopleHeader('В голосовом канале'),
+            for (final participant in _voice.participants)
+              _person(
+                participant.name.isEmpty
+                    ? _name(participant.identity)
+                    : participant.name,
+                participant.isSpeaking
+                    ? 'Говорит'
+                    : participant.isMicrophoneEnabled()
+                    ? 'Микрофон включён'
+                    : 'Микрофон выключен',
+                voice: true,
+              ),
+            const Divider(height: 18),
+          ],
+          _peopleHeader('В группе · ${visibleMembers.length}'),
+          for (final member in visibleMembers)
+            _person(
+              member.name,
+              member.role == 'owner' ? 'Владелец группы' : 'Участник',
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _peopleHeader(String text) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 9),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: muted,
+        fontSize: 12,
+        fontWeight: FontWeight.w800,
+      ),
+    ),
+  );
+
+  Widget _person(String name, String info, {bool voice = false}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Row(
+      children: [
+        Avatar(name, size: 34),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
+              ),
+              Text(
+                info,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: voice ? green : muted),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  void dispose() {
+    _feed?.dispose();
+    _voice.dispose();
+    _draft.dispose();
+    _draftFocus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+}
+
+class _TextDialog extends StatefulWidget {
+  const _TextDialog({
+    required this.title,
+    required this.label,
+    required this.action,
+    required this.maxLength,
+  });
+
+  final String title;
+  final String label;
+  final String action;
+  final int maxLength;
+
+  @override
+  State<_TextDialog> createState() => _TextDialogState();
+}
+
+class _TextDialogState extends State<_TextDialog> {
+  final _text = TextEditingController();
+
+  void _submit() {
+    final value = _text.text.trim();
+    if (value.isNotEmpty) Navigator.pop(context, value);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.title),
+    content: SizedBox(
+      width: 345,
+      child: TextField(
+        key: const Key('dialog-input'),
+        controller: _text,
+        decoration: InputDecoration(labelText: widget.label, counterText: ''),
+        autofocus: true,
+        maxLength: widget.maxLength,
+        onSubmitted: (_) => _submit(),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Отмена'),
+      ),
+      FilledButton(onPressed: _submit, child: Text(widget.action)),
+    ],
+  );
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+}

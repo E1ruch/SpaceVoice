@@ -1,0 +1,327 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"spacevoice/internal/migrations"
+)
+
+func TestChatAcrossReplicas(t *testing.T) {
+	dsn := os.Getenv("SPACEVOICE_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set SPACEVOICE_TEST_DATABASE_URL to test with PostgreSQL")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pg, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := pgx.Identifier{fmt.Sprintf("spacevoice_test_%d", time.Now().UnixNano())}.Sanitize()
+	if _, err := pg.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if _, err := pg.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+		_ = pg.Close(cleanup)
+	})
+	poolConfig, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolConfig.ConnConfig.RuntimeParams["search_path"] = schema
+	poolConfig.MaxConns = 8
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+
+	const origin = "http://localhost:3000"
+	const mediaSecret = "local-testing-only-secret-for-livekit"
+	config := Config{Origin: origin, LiveKitURL: "ws://localhost:7880", LiveKitKey: "dev-key", LiveKitSecret: mediaSecret}
+	first := testReplica(t, ctx, pool, config, schema+"_first")
+	eventListener := schema + "_second"
+	second := testReplica(t, ctx, pool, config, eventListener)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	native := &http.Client{Timeout: 5 * time.Second}
+	browserHeaders := http.Header{"Origin": {origin}}
+	nativeHeaders := http.Header{"X-SpaceVoice-Client": {"desktop"}}
+	ownerLogin := map[string]string{"email": "owner@example.test", "password": "spacevoice-password"}
+	memberLogin := map[string]string{"email": "member@example.test", "password": "spacevoice-password"}
+	var account user
+	registration := map[string]string{"email": ownerLogin["email"], "password": ownerLogin["password"], "display_name": "Лис"}
+	callJSON(t, browser, first+"/v1/auth/register", http.MethodPost, registration, browserHeaders, http.StatusCreated, &account)
+	if account.DisplayName != "Лис" {
+		t.Fatalf("unexpected display name: %q", account.DisplayName)
+	}
+	callJSON(t, browser, first+"/v1/auth/login", http.MethodPost, ownerLogin, browserHeaders, http.StatusOK, nil)
+	callJSON(t, native, second+"/v1/auth/register", http.MethodPost, memberLogin, nativeHeaders, http.StatusCreated, nil)
+	var member struct {
+		Token string `json:"token"`
+		User  user   `json:"user"`
+	}
+	callJSON(t, native, second+"/v1/auth/login", http.MethodPost, memberLogin, nativeHeaders, http.StatusOK, &member)
+	nativeHeaders.Set("Authorization", "Bearer "+member.Token)
+
+	var group space
+	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]string{"name": "Орбита"},
+		http.Header{"Origin": {"https://foreign.example"}}, http.StatusForbidden, nil)
+	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]string{"name": "Орбита"}, browserHeaders, http.StatusCreated, &group)
+	var channels []channel
+	spaceURL := first + "/v1/spaces/" + group.ID
+	callJSON(t, browser, spaceURL+"/channels", http.MethodGet, nil, browserHeaders, http.StatusOK, &channels)
+	callJSON(t, native, spaceURL+"/members", http.MethodGet, nil, nativeHeaders, http.StatusNotFound, nil)
+	var textID, voiceID string
+	for _, channel := range channels {
+		switch channel.Kind {
+		case "text":
+			textID = channel.ID
+		case "voice":
+			voiceID = channel.ID
+		}
+	}
+	if textID == "" || voiceID == "" {
+		t.Fatalf("missing default channels: %+v", channels)
+	}
+	messagesURL := first + "/v1/channels/" + textID + "/messages"
+	voiceURL := second + "/v1/channels/" + voiceID + "/voice-token"
+	callJSON(t, native, messagesURL, http.MethodGet, nil, nativeHeaders, http.StatusNotFound, nil)
+	callJSON(t, native, voiceURL, http.MethodPost, nil, nativeHeaders, http.StatusNotFound, nil)
+
+	socketURL := strings.Replace(second, "http://", "ws://", 1) + "/v1/events"
+	conn, _, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{HTTPHeader: nativeHeaders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	subscribe := event{Type: "subscribe", ChannelID: textID}
+	sendEvent(t, ctx, conn, subscribe)
+	if got := takeEvent(t, ctx, conn); got.Error != "channel_not_found" {
+		t.Fatalf("subscription before joining: %+v", got)
+	}
+	var invite map[string]string
+	callJSON(t, browser, spaceURL+"/invites", http.MethodPost, nil, browserHeaders, http.StatusCreated, &invite)
+	input := map[string]string{"code": invite["code"]}
+	callJSON(t, native, second+"/v1/invites/accept", http.MethodPost, input, nativeHeaders, http.StatusOK, nil)
+	callJSON(t, native, second+"/v1/invites/accept", http.MethodPost, input, nativeHeaders, http.StatusNotFound, nil)
+	var people []map[string]string
+	callJSON(t, native, spaceURL+"/members", http.MethodGet, nil, nativeHeaders, http.StatusOK, &people)
+	if len(people) != 2 || people[0]["email"] != "" || people[1]["email"] != "" {
+		t.Fatalf("unexpected member response: %+v", people)
+	}
+	sendEvent(t, ctx, conn, subscribe)
+	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
+		t.Fatalf("subscription after joining: %+v", got)
+	}
+
+	payload := map[string]string{"client_message_id": "66a24166-52a7-45be-ac28-d8da08775df6", "text": "Кто в голосовой?"}
+	var sent message
+	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusCreated, &sent)
+	if got := takeEvent(t, ctx, conn); got.Type != "message.created" || got.Message == nil || got.Message.ID != sent.ID {
+		t.Fatalf("delivery across replicas: %+v", got)
+	}
+	var duplicate message
+	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusOK, &duplicate)
+	if duplicate.ID != sent.ID || sent.Seq != 1 {
+		t.Fatalf("duplicate changed message: %+v", duplicate)
+	}
+	payload["text"] = "Другой текст"
+	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusConflict, nil)
+
+	// Parallel requests to the same channel must allocate each sequence once.
+	var writes sync.WaitGroup
+	for i := 1; i <= 16; i++ {
+		writes.Go(func() {
+			data := map[string]string{"client_message_id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i), "text": "Сообщение"}
+			_, status, err := call(browser, messagesURL, http.MethodPost, data, browserHeaders)
+			if err != nil || status != http.StatusCreated {
+				t.Errorf("parallel message %d: status %d, error %v", i, status, err)
+			}
+		})
+	}
+	writes.Wait()
+	for i := 0; i < 16; i++ {
+		if got := takeEvent(t, ctx, conn); got.Message == nil || got.Message.Seq != int64(i+2) {
+			t.Fatalf("event %d out of order: %+v", i, got)
+		}
+	}
+	var history []message
+	callJSON(t, native, messagesURL+"?after_seq=1", http.MethodGet, nil, nativeHeaders, http.StatusOK, &history)
+	if len(history) != 16 || history[0].Seq != 2 || history[15].Seq != 17 {
+		t.Fatalf("history gap: %+v", history)
+	}
+
+	var media map[string]string
+	callJSON(t, native, voiceURL, http.MethodPost, nil, nativeHeaders, http.StatusOK, &media)
+	claims := &liveKitClaims{}
+	_, err = jwt.ParseWithClaims(media["participant_token"], claims, func(_ *jwt.Token) (any, error) {
+		return []byte(mediaSecret), nil
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("dev-key"), jwt.WithExpirationRequired())
+	if err != nil || claims.Video.Room != voiceID || !claims.Video.RoomJoin || claims.Subject != member.User.ID {
+		t.Fatalf("invalid room grant: %+v, %v", claims, err)
+	}
+
+	var terminated bool
+	err = pg.QueryRow(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name=$1", eventListener).Scan(&terminated)
+	if err != nil || !terminated {
+		t.Fatalf("could not simulate failure of the PostgreSQL listener: %v", err)
+	}
+	expectDisconnect(t, ctx, conn)
+	payload = map[string]string{"client_message_id": "66a24166-52a7-45be-ac28-d8da08775df7", "text": "Переподключение"}
+	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusCreated, &sent)
+	readyCtx, finishReady := context.WithTimeout(ctx, 5*time.Second)
+	defer finishReady()
+	for {
+		var status int
+		conn, response, dialErr := websocket.Dial(readyCtx, socketURL, &websocket.DialOptions{HTTPHeader: nativeHeaders})
+		if dialErr == nil {
+			defer conn.CloseNow()
+			sendEvent(t, ctx, conn, subscribe)
+			if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
+				t.Fatalf("could not resubscribe: %+v", got)
+			}
+			callJSON(t, native, messagesURL+"?after_seq=17", http.MethodGet, nil, nativeHeaders, http.StatusOK, &history)
+			if len(history) != 1 || history[0].ID != sent.ID {
+				t.Fatalf("message missing after recovery: %+v", history)
+			}
+			callJSON(t, native, first+"/v1/auth/logout", http.MethodPost, nil, nativeHeaders, http.StatusNoContent, nil)
+			expectDisconnect(t, ctx, conn)
+			break
+		}
+		if response != nil {
+			status = response.StatusCode
+		}
+		if readyCtx.Err() != nil || status != http.StatusServiceUnavailable {
+			t.Fatalf("listener did not recover: status %d, error %v", status, dialErr)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	callJSON(t, native, second+"/v1/me", http.MethodGet, nil, nativeHeaders, http.StatusUnauthorized, nil)
+}
+
+func expectDisconnect(t *testing.T, ctx context.Context, conn *websocket.Conn) {
+	t.Helper()
+	closeCtx, closeCancel := context.WithTimeout(ctx, 3*time.Second)
+	defer closeCancel()
+	if _, _, err := conn.Read(closeCtx); err == nil || closeCtx.Err() != nil {
+		t.Fatalf("socket did not close promptly: %v", err)
+	}
+}
+
+func testReplica(t *testing.T, parent context.Context, pool *pgxpool.Pool, config Config, name string) string {
+	t.Helper()
+	api, err := New(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	listener := pool.Config().ConnConfig
+	listener.RuntimeParams["application_name"] = name
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		api.Listen(ctx, listener)
+	}()
+	server := httptest.NewServer(api.Handler())
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		server.Close()
+	})
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if api.hub.ready() {
+			return server.URL
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("event listener unavailable")
+	return ""
+}
+
+func call(client *http.Client, url, method string, payload any, headers http.Header) ([]byte, int, error) {
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return nil, 0, err
+		}
+		body = bytes.NewReader(data)
+	}
+	request, err := http.NewRequest(method, url, body)
+	if err != nil {
+		return nil, 0, err
+	}
+	request.Header = headers.Clone()
+	if payload != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer response.Body.Close()
+	result, err := io.ReadAll(response.Body)
+	return result, response.StatusCode, err
+}
+
+func callJSON(t *testing.T, client *http.Client, url, method string, payload any, headers http.Header, status int, out any) {
+	t.Helper()
+	result, gotStatus, err := call(client, url, method, payload, headers)
+	if err != nil || gotStatus != status {
+		t.Fatalf("%s %s: got status %d, want %d, body %s, error %v", method, url, gotStatus, status, result, err)
+	}
+	if out != nil {
+		if err := json.Unmarshal(result, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func sendEvent(t *testing.T, ctx context.Context, conn *websocket.Conn, e event) {
+	t.Helper()
+	if err := wsjson.Write(ctx, conn, e); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func takeEvent(t *testing.T, ctx context.Context, conn *websocket.Conn) event {
+	t.Helper()
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var got event
+	if err := wsjson.Read(wait, conn, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}

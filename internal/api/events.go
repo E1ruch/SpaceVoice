@@ -1,0 +1,315 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+	"github.com/jackc/pgx/v5"
+)
+
+type event struct {
+	Type      string   `json:"type"`
+	ChannelID string   `json:"channel_id,omitempty"`
+	Message   *message `json:"message,omitempty"`
+	Error     string   `json:"error,omitempty"`
+}
+
+type subscriber struct {
+	sessionID string
+	channelID string // guarded by eventHub.mu
+	cancel    context.CancelFunc
+	out       chan event
+}
+
+type eventHub struct {
+	mu        sync.Mutex
+	healthy   bool
+	count     int
+	bySession map[string]map[*subscriber]struct{}
+	byChannel map[string]map[*subscriber]struct{}
+}
+
+func (h *eventHub) ready() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.healthy
+}
+
+func (h *eventHub) setReady(healthy bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.healthy = healthy
+	if !healthy {
+		for _, clients := range h.bySession {
+			for client := range clients {
+				client.cancel()
+			}
+		}
+	}
+}
+
+func (h *eventHub) add(client *subscriber) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.healthy || h.count >= 4096 || len(h.bySession[client.sessionID]) >= 8 {
+		return false
+	}
+	if h.bySession == nil {
+		h.bySession = make(map[string]map[*subscriber]struct{})
+		h.byChannel = make(map[string]map[*subscriber]struct{})
+	}
+	if h.bySession[client.sessionID] == nil {
+		h.bySession[client.sessionID] = make(map[*subscriber]struct{})
+	}
+	h.bySession[client.sessionID][client] = struct{}{}
+	h.count++
+	return true
+}
+
+func (h *eventHub) remove(client *subscriber) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.detach(client)
+	delete(h.bySession[client.sessionID], client)
+	if len(h.bySession[client.sessionID]) == 0 {
+		delete(h.bySession, client.sessionID)
+	}
+	h.count--
+}
+
+func (h *eventHub) detach(client *subscriber) {
+	if client.channelID == "" {
+		return
+	}
+	delete(h.byChannel[client.channelID], client)
+	if len(h.byChannel[client.channelID]) == 0 {
+		delete(h.byChannel, client.channelID)
+	}
+	client.channelID = ""
+}
+
+func (h *eventHub) subscribe(client *subscriber, id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.detach(client)
+	if h.byChannel[id] == nil {
+		h.byChannel[id] = make(map[*subscriber]struct{})
+	}
+	client.channelID = id
+	h.byChannel[id][client] = struct{}{}
+	offer(client, event{Type: "subscribed", ChannelID: id})
+}
+
+func (h *eventHub) hasSubscribers(channelID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.byChannel[channelID]) > 0
+}
+
+func (h *eventHub) publish(m message) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for client := range h.byChannel[m.ChannelID] {
+		offer(client, event{Type: "message.created", ChannelID: m.ChannelID, Message: &m})
+	}
+}
+
+func (h *eventHub) revoke(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for client := range h.bySession[id] {
+		client.cancel()
+	}
+}
+
+func offer(client *subscriber, event event) {
+	select {
+	case client.out <- event:
+	default:
+		client.cancel()
+	}
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	if !s.hub.ready() {
+		fail(w, http.StatusServiceUnavailable, "events_unavailable")
+		return
+	}
+	select {
+	case s.requests <- struct{}{}:
+	default:
+		fail(w, http.StatusServiceUnavailable, "server_busy")
+		return
+	}
+	authCtx, stopAuth := context.WithTimeout(r.Context(), 5*time.Second)
+	current, ok := s.getSession(w, r.WithContext(authCtx), true)
+	stopAuth()
+	<-s.requests
+	if !ok {
+		return
+	}
+
+	ctx, cancel := context.WithDeadline(r.Context(), current.ExpiresAt)
+	defer cancel()
+	client := &subscriber{sessionID: current.ID, cancel: cancel, out: make(chan event, 32)}
+	if !s.hub.add(client) {
+		fail(w, http.StatusServiceUnavailable, "events_busy")
+		return
+	}
+	defer s.hub.remove(client)
+
+	// Recheck after attaching so a simultaneous logout cannot miss this connection.
+	checkCtx, stopCheck := context.WithTimeout(ctx, 3*time.Second)
+	var active bool
+	err := s.db.QueryRow(checkCtx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE id=$1 AND revoked_at IS NULL AND expires_at>now())", current.ID).Scan(&active)
+	stopCheck()
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	if !active || ctx.Err() != nil {
+		fail(w, http.StatusUnauthorized, "invalid_session")
+		return
+	}
+	// getSession already checked the complete origin, including scheme and port.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(2048)
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		defer cancel()
+		s.readEvents(ctx, conn, client, current.User.ID)
+	}()
+	s.writeEvents(ctx, conn, client)
+	cancel()
+	<-readDone
+}
+
+func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *subscriber, userID string) {
+	started := time.Now()
+	var count int
+	for {
+		var request struct {
+			Type      string `json:"type"`
+			ChannelID string `json:"channel_id"`
+		}
+		if err := wsjson.Read(ctx, conn, &request); err != nil {
+			return
+		}
+		if time.Since(started) >= time.Second {
+			started, count = time.Now(), 0
+		}
+		count++
+		if count > 10 {
+			return
+		}
+		if request.Type != "subscribe" || !validUUID(request.ChannelID) {
+			offer(client, event{Type: "error", Error: "invalid_subscription"})
+			continue
+		}
+		check, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := s.canAccessChannel(check, request.ChannelID, userID, "text")
+		cancel()
+		if errors.Is(err, pgx.ErrNoRows) {
+			offer(client, event{Type: "error", ChannelID: request.ChannelID, Error: "channel_not_found"})
+			continue
+		}
+		if err != nil {
+			return
+		}
+		s.hub.subscribe(client, request.ChannelID)
+	}
+}
+
+func (s *Server) writeEvents(ctx context.Context, conn *websocket.Conn, client *subscriber) {
+	heartbeat := time.NewTicker(30 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e := <-client.out:
+			write, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := wsjson.Write(write, conn, e)
+			cancel()
+			if err != nil {
+				return
+			}
+		case <-heartbeat.C:
+			ping, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := conn.Ping(ping)
+			cancel()
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+// Listen uses one dedicated connection per process. Chat history remains in PostgreSQL.
+func (s *Server) Listen(ctx context.Context, config *pgx.ConnConfig) {
+	for ctx.Err() == nil {
+		err := s.listen(ctx, config)
+		s.hub.setReady(false)
+		if ctx.Err() != nil {
+			return
+		}
+		s.log.Warn("event listener disconnected", "error_type", errorType(err))
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
+	connect, finish := context.WithTimeout(ctx, 5*time.Second)
+	conn, err := pgx.ConnectConfig(connect, config.Copy())
+	finish()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = conn.Close(closeCtx)
+	}()
+	if _, err := conn.Exec(ctx, "LISTEN spacevoice_events"); err != nil {
+		return err
+	}
+	s.hub.setReady(true)
+	for {
+		notification, err := conn.WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		kind, payload, _ := strings.Cut(notification.Payload, ":")
+		switch kind {
+		case "session":
+			s.hub.revoke(payload)
+		case "message":
+			channelID, messageID, ok := strings.Cut(payload, ":")
+			if !ok || !validUUID(channelID) || !validUUID(messageID) || !s.hub.hasSubscribers(channelID) {
+				continue
+			}
+			query, cancel := context.WithTimeout(ctx, 3*time.Second)
+			m, err := readMessage(s.db.QueryRow(query, "SELECT "+messageColumns+" FROM messages WHERE channel_id=$1 AND id=$2",
+				channelID, messageID))
+			cancel()
+			if err != nil {
+				return err
+			}
+			s.hub.publish(m)
+		}
+	}
+}

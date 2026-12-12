@@ -1,0 +1,280 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type space struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+type channel struct {
+	ID      string `json:"id"`
+	SpaceID string `json:"space_id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+}
+
+type member struct {
+	ID          string `json:"id"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id := r.PathValue("id")
+	if !validUUID(id) {
+		fail(w, http.StatusBadRequest, "invalid_id")
+		return "", false
+	}
+	return id, true
+}
+
+func listCursor(w http.ResponseWriter, r *http.Request) (any, bool) {
+	value := r.URL.Query().Get("after_id")
+	if value == "" {
+		return nil, true
+	}
+	if !validUUID(value) {
+		fail(w, http.StatusBadRequest, "invalid_cursor")
+		return nil, false
+	}
+	return value, true
+}
+
+func (s *Server) spaceRole(ctx context.Context, id, userID string) (string, error) {
+	var role string
+	err := s.db.QueryRow(ctx, "SELECT role FROM space_members WHERE space_id=$1 AND user_id=$2", id, userID).Scan(&role)
+	return role, err
+}
+
+func (s *Server) canAccessChannel(ctx context.Context, id, userID, kind string) error {
+	var found string
+	return s.db.QueryRow(ctx, `
+		SELECT c.id FROM channels c JOIN space_members m ON m.space_id=c.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND c.kind=$3`, id, userID, kind).Scan(&found)
+}
+
+func (s *Server) requireSpace(w http.ResponseWriter, r *http.Request, id, userID string, owner bool) bool {
+	role, err := s.spaceRole(r.Context(), id, userID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		fail(w, http.StatusNotFound, "space_not_found")
+	case err != nil:
+		s.databaseError(w, r, err)
+	case owner && role != "owner":
+		fail(w, http.StatusForbidden, "owner_required")
+	default:
+		return true
+	}
+	return false
+}
+
+func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current session) {
+	after, ok := listCursor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT s.id, s.name, m.role FROM space_members m JOIN spaces s ON s.id=m.space_id
+		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
+		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[space])
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, items)
+}
+
+func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current session) {
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if !validText(input.Name, 80) {
+		fail(w, http.StatusBadRequest, "invalid_name")
+		return
+	}
+	result := space{Name: input.Name, Role: "owner"}
+	err := s.db.QueryRow(r.Context(), `
+		WITH created AS (
+			INSERT INTO spaces (name) VALUES ($1) RETURNING id
+		), owner AS (
+			INSERT INTO space_members (space_id, user_id, role)
+			SELECT id, $2, 'owner' FROM created
+		), defaults AS (
+			INSERT INTO channels (space_id, kind, name)
+			SELECT id, 'text', 'общий' FROM created
+			UNION ALL SELECT id, 'voice', 'Голосовая' FROM created
+		)
+		SELECT id FROM created`, input.Name, current.User.ID).Scan(&result.ID)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusCreated, result)
+}
+
+func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, false) {
+		return
+	}
+	after, ok := listCursor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT id, space_id, name, kind FROM channels WHERE space_id=$1 AND ($2::uuid IS NULL OR id>$2)
+		ORDER BY id LIMIT 100`, id, after)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[channel])
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, items)
+}
+
+func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, false) {
+		return
+	}
+	after, ok := listCursor(w, r)
+	if !ok {
+		return
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT u.id, u.display_name, m.role FROM space_members m JOIN users u ON u.id=m.user_id
+		WHERE m.space_id=$1 AND ($2::uuid IS NULL OR m.user_id>$2)
+		ORDER BY m.user_id LIMIT 100`, id, after)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[member])
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, items)
+}
+
+func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
+		return
+	}
+	var result channel
+	if !readJSON(w, r, &result) {
+		return
+	}
+	result.Name = strings.TrimSpace(result.Name)
+	if !validText(result.Name, 80) || (result.Kind != "text" && result.Kind != "voice") ||
+		result.ID != "" || result.SpaceID != "" {
+		fail(w, http.StatusBadRequest, "invalid_channel")
+		return
+	}
+	result.SpaceID = id
+	err := s.db.QueryRow(r.Context(), "INSERT INTO channels (space_id, name, kind) VALUES ($1, $2, $3) RETURNING id",
+		id, result.Name, result.Kind).Scan(&result.ID)
+	if conflict(err) {
+		fail(w, http.StatusConflict, "channel_exists")
+		return
+	}
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusCreated, result)
+}
+
+func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
+		return
+	}
+	token, sum, err := newToken()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "internal_error")
+		return
+	}
+	var expires time.Time
+	err = s.db.QueryRow(r.Context(), `
+		INSERT INTO invites (token_hash, space_id, created_by) VALUES ($1, $2, $3)
+		RETURNING expires_at`, sum, id, current.User.ID).Scan(&expires)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusCreated, map[string]any{"code": token, "expires_at": expires.UTC()})
+}
+
+func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current session) {
+	var input struct {
+		Code string `json:"code"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	sum := tokenHash(input.Code)
+	if sum == nil {
+		fail(w, http.StatusNotFound, "invite_not_found")
+		return
+	}
+	ctx := r.Context()
+	tx, err := begin(ctx, s.db)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	defer rollback(tx)
+	var id string
+	err = tx.QueryRow(ctx, `
+		SELECT space_id FROM invites WHERE token_hash=$1 AND used_at IS NULL
+		AND revoked_at IS NULL AND expires_at > now() FOR UPDATE`, sum).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, http.StatusNotFound, "invite_not_found")
+		return
+	}
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	tag, err := tx.Exec(ctx, "INSERT INTO space_members VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", id, current.User.ID)
+	if err == nil && tag.RowsAffected() == 0 {
+		fail(w, http.StatusConflict, "already_member")
+		return
+	}
+	if err == nil {
+		_, err = tx.Exec(ctx, "UPDATE invites SET used_at=now() WHERE token_hash=$1", sum)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]string{"space_id": id})
+}
