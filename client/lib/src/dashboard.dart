@@ -971,12 +971,14 @@ class _DashboardState extends State<Dashboard> {
                   ],
                 ),
                 const SizedBox(height: 3),
-                SelectableText(
-                  message.text,
-                  style: const TextStyle(
-                    color: ink,
-                    height: 1.38,
-                    fontSize: 14,
+                SelectionArea(
+                  child: Text(
+                    message.text,
+                    style: const TextStyle(
+                      color: ink,
+                      height: 1.38,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
               ],

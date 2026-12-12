@@ -27,6 +27,7 @@ ThemeData spaceVoiceTheme() {
     colorScheme: scheme,
     scaffoldBackgroundColor: canvas,
     dividerColor: line,
+    dividerTheme: const DividerThemeData(color: line, thickness: 1),
     visualDensity: VisualDensity.standard,
     useMaterial3: true,
     inputDecorationTheme: const InputDecorationTheme(
