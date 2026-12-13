@@ -85,14 +85,14 @@ test('Канал без других участников и фокус на н�
   const input = dialog.getByLabel('Название канала')
   await input.fill('Лобби')
   await expect(input).toHaveCSS('outline-style', 'none')
-  await expect(dialog.locator('.channelName')).toHaveCSS(
+  await expect(dialog.locator('.dialogInput')).toHaveCSS(
     'outline-style',
     'none',
   )
   await dialog.getByRole('button', { name: 'Очистить название' }).click()
   await expect(input).toHaveValue('')
   await expect(input).toBeFocused()
-  await expect(dialog.locator('.channelName')).toHaveCSS(
+  await expect(dialog.locator('.dialogInput')).toHaveCSS(
     'outline-style',
     'none',
   )

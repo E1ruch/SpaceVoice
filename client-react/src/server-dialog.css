@@ -70,24 +70,12 @@ dialog.serverDialog {
 .serverPane:not([hidden]) {
   display: grid;
   gap: 18px;
+  padding-top: 20px;
   animation: revealServer 180ms ease-out;
 }
 .serverPane[hidden],
 .serverPane input[hidden] {
   display: none;
-}
-.serverPane label:not([hidden]) {
-  margin-top: 22px;
-  font-weight: 550;
-}
-.serverPane input {
-  height: 48px;
-  border-radius: 14px;
-  background: #0d0d0f;
-  font-weight: 400;
-}
-.serverPane input::placeholder {
-  color: #96969e;
 }
 .serverPane > .hint {
   display: flex;

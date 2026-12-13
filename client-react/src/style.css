@@ -42,7 +42,7 @@ input:focus-visible,
   outline-offset: 1px;
   box-shadow: none !important;
 }
-.channelName input:focus-visible,
+.dialogInput input:focus-visible,
 .field input:focus-visible,
 textarea {
   outline: none !important;

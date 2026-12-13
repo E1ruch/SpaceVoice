@@ -10,6 +10,7 @@ import {
 } from './api'
 import { thumbnail } from './logo'
 import { GlassActionButton } from '@/components/liquid-glass'
+import { DialogInput } from './DialogInput'
 import { ChannelFields } from './ChannelFields'
 import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -109,11 +110,10 @@ export function Dialogs({
     else setError(explain(err))
     setBusy(false)
   }
-  const channelForm = title === create || title === rename
+  const channelForm = title === create || title === rename || title === grant
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
     [invite]: 'Создать код',
-    [grant]: 'Выдать доступ',
     Профиль: 'Выйти',
   }
   async function submit(data: FormData) {
@@ -152,6 +152,7 @@ export function Dialogs({
         )
         break
       case grant:
+        if (!candidates.some((m) => m.id === value('member'))) return
         await api('channels/' + target!.id + '/members', {
           member_id: value('member'),
         })
@@ -197,7 +198,7 @@ export function Dialogs({
         />
       )}
       <form
-        className={channelForm ? undefined : 'standardForm'}
+        className={channelForm || title === add ? undefined : 'standardForm'}
         id={title === add ? 'add-server-form' : undefined}
         onSubmit={async (e) => {
           e.preventDefault()
@@ -224,18 +225,18 @@ export function Dialogs({
           {title === add && (
             <>
               <div className="serverPane" hidden={join}>
-                <label>
-                  Название сервера
-                  <input
-                    name="name"
-                    disabled={join}
-                    required
-                    maxLength={80}
-                    value={serverName}
-                    onChange={(e) => setServerName(e.target.value)}
-                    placeholder="Например, Орбита"
-                  />
-                </label>
+                <DialogInput
+                  glass={glass}
+                  label="Название сервера"
+                  clearLabel="Очистить название"
+                  name="name"
+                  disabled={join}
+                  required
+                  maxLength={80}
+                  value={serverName}
+                  onValueChange={setServerName}
+                  placeholder="Например, Орбита"
+                />
                 <div className="logoRow">
                   <input
                     ref={fileInput}
@@ -315,20 +316,19 @@ export function Dialogs({
                 {logoError && <p role="alert">{logoError}</p>}
               </div>
               <div className="serverPane" hidden={!join}>
-                <label>
-                  Код приглашения
-                  <input
-                    name="code"
-                    disabled={!join}
-                    required
-                    autoComplete="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="Вставьте код"
-                  />
-                </label>
+                <DialogInput
+                  glass={glass}
+                  label="Код приглашения"
+                  clearLabel="Очистить код"
+                  name="code"
+                  disabled={!join}
+                  required
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={code}
+                  onValueChange={setCode}
+                  placeholder="Вставьте код"
+                />
                 <p className="hint">
                   Одноразовый код можно получить у владельца сервера.
                 </p>
@@ -386,20 +386,15 @@ export function Dialogs({
               error={error}
             />
           )}
-          {title === grant && !notice && (
-            <label>
-              Участник для «{target?.name}»
-              <select name="member" required defaultValue="">
-                <option value="" disabled>
-                  {candidates.length ? 'Выберите участника' : 'Нет участников'}
-                </option>
-                {candidates.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.display_name}
-                  </option>
-                ))}
-              </select>
-            </label>
+          {title === grant && target && !notice && (
+            <ChannelFields
+              mode="grant"
+              glass={glass}
+              busy={busy}
+              channelName={target.name}
+              members={candidates}
+              error={error}
+            />
           )}
           {!channelForm && !buttons[title] && (
             <p>Эта функция пока недоступна.</p>
@@ -407,10 +402,7 @@ export function Dialogs({
           {!channelForm && error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
           {title !== add && buttons[title] && !result && !notice && (
-            <button
-              type="submit"
-              disabled={busy || (title === grant && !candidates.length)}
-            >
+            <button type="submit" disabled={busy}>
               {busy ? 'Подождите…' : buttons[title]}
             </button>
           )}
@@ -423,7 +415,7 @@ export function Dialogs({
             form="add-server-form"
             material="tinted"
             size="lg"
-            className="bg-white text-neutral-950"
+            className="bg-[#0A84FF] text-white"
             resetKey={join}
             disabled={
               join

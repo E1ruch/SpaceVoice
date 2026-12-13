@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { HashtagIcon, VolumeHighIcon } from '@hugeicons/core-free-icons'
-import { Field, FieldLabel } from '@ui-sdk/react/field'
+import { DialogInput } from './DialogInput'
 import { GlassButton } from '@/components/liquid-glass'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
-import { GlassInput } from '@/components/liquid-glass/glass-input'
 import { GlassTabsBasic } from './components/glass-tabs-basic'
 import type { Channel, Member } from './api'
 
@@ -20,34 +19,41 @@ type ChannelFieldsProps = {
 } & (
   | { mode: 'create'; initialKind: Channel['kind']; members: Member[] }
   | { mode: 'rename'; initialName: string }
+  | { mode: 'grant'; channelName: string; members: Member[] }
 )
 
 export function ChannelFields(props: ChannelFieldsProps) {
   const { glass, busy, error } = props
-  const rename = props.mode === 'rename'
-  const [name, setName] = useState(rename ? props.initialName : '')
-  const [kind, setKind] = useState<Channel['kind']>(
-    rename ? 'text' : props.initialKind,
+  const grant = props.mode === 'grant'
+  const [value, setValue] = useState(
+    props.mode === 'rename' ? props.initialName : '',
   )
-  const submit = rename
-    ? busy
-      ? 'Сохраняем…'
-      : 'Сохранить'
-    : busy
-      ? 'Создаём…'
-      : 'Создать'
-  const disabled = busy || !name.trim()
-  const input = {
-    name: 'name',
-    value: name,
-    placeholder: 'Название',
-    maxLength: 80,
-    required: true,
-    autoComplete: 'off',
+  const [kind, setKind] = useState<Channel['kind']>(
+    props.mode === 'create' ? props.initialKind : 'text',
+  )
+  const [memberId, setMemberId] = useState('')
+  const matches = grant
+    ? props.members.filter((m) =>
+        m.display_name.toLowerCase().includes(value.trim().toLowerCase()),
+      )
+    : []
+  const submit = {
+    create: busy ? 'Создаём…' : 'Создать',
+    rename: busy ? 'Сохраняем…' : 'Сохранить',
+    grant: busy ? 'Выдаём доступ…' : 'Выдать доступ',
+  }[props.mode]
+  const disabled =
+    busy || (grant ? !matches.some((m) => m.id === memberId) : !value.trim())
+  const label = grant
+    ? 'Участник для «' + props.channelName + '»'
+    : 'Название канала'
+  function changeValue(next: string) {
+    setValue(next)
+    if (grant) setMemberId('')
   }
   return (
     <>
-      {!rename && (
+      {props.mode === 'create' && (
         <GlassTabsBasic
           label="Тип канала"
           name="kind"
@@ -58,38 +64,57 @@ export function ChannelFields(props: ChannelFieldsProps) {
           onValueChange={setKind}
         />
       )}
-      <div className="my-5 text-sm font-medium">
-        {glass ? (
-          <Field className="grid gap-2" name="name">
-            <FieldLabel>Название канала</FieldLabel>
-            <GlassInput
-              {...input}
-              className="channelName w-full min-w-0"
-              size="lg"
-              shake={false}
-              clearLabel="Очистить название"
-              onValueChange={setName}
-            />
-          </Field>
-        ) : (
-          <label className="grid gap-2">
-            Название канала
-            <input
-              {...input}
-              className="h-12 min-w-0 rounded-full bg-white/10 px-4 text-base"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        )}
+      <div className="my-5">
+        <DialogInput
+          glass={glass}
+          label={label}
+          name={grant ? 'query' : 'name'}
+          value={value}
+          placeholder={grant ? 'Поиск по имени' : 'Название'}
+          maxLength={grant ? undefined : 80}
+          required={!grant}
+          clearLabel={grant ? 'Очистить поиск' : 'Очистить название'}
+          onValueChange={changeValue}
+        />
       </div>
-      {!rename && (
+      {props.mode === 'create' && (
         <ChannelAccess
           glass={glass}
           busy={busy}
           members={props.members}
           kind={kind}
-          name={name}
+          name={value}
         />
+      )}
+      {grant && (
+        <div
+          role="radiogroup"
+          aria-label="Участники"
+          className="h-40 overflow-y-auto rounded-2xl bg-white/5 p-2 text-sm"
+        >
+          {matches.map((m) => (
+            <label
+              key={m.id}
+              className="flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2 wrap-anywhere hover:bg-white/5 has-checked:bg-white/10"
+            >
+              <input
+                type="radio"
+                name="member"
+                required
+                className="size-4 shrink-0 accent-[#0A84FF]"
+                value={m.id}
+                checked={memberId === m.id}
+                onChange={() => setMemberId(m.id)}
+              />
+              {m.display_name}
+            </label>
+          ))}
+          {!matches.length && (
+            <div role="status" className="px-3 py-2 text-neutral-400">
+              {props.members.length ? 'Никого не нашли' : 'Нет участников'}
+            </div>
+          )}
+        </div>
       )}
       {error && <div role="alert">{error}</div>}
       <div className="mt-5">

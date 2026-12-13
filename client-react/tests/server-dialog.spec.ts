@@ -83,6 +83,16 @@ for (const join of [false, true]) {
         name: join ? 'Присоединиться' : 'Создать сервер',
       })
       await expect(button).toBeDisabled()
+      await field.fill('Черновик')
+      await expect(field).toHaveCSS('outline-style', 'none')
+      await dialog
+        .getByRole('button', {
+          name: join ? 'Очистить код' : 'Очистить название',
+        })
+        .click()
+      await expect(field).toBeFocused()
+      await expect(field).toHaveValue('')
+      await expect(button).toBeDisabled()
       await field.fill('Альфа')
       let attempts = 0
       let release!: () => void
