@@ -20,23 +20,23 @@ SpaceVoice — веб- и настольное приложение для об�
 
 | Компонент | Технологии и ответственность |
 |---|---|
-| Общий интерфейс | Flutter stable + Dart. Один проект с отдельными сборками для браузера и Windows 11 x64. Пакет `livekit_client` отвечает за голос и трансляции. [Flutter Web](https://docs.flutter.dev/platform-integration/web) · [Flutter Desktop](https://docs.flutter.dev/platform-integration/desktop) · [LiveKit Flutter SDK](https://pub.dev/packages/livekit_client) |
+| Общий интерфейс | React 19, TypeScript, Vite, Tailwind CSS 4 и Liquid Glass в `client-react/`. Для голоса запланирован `livekit-client`. Настольную оболочку выберем после сравнения Electron и Tauri на Windows и macOS. |
 | Сервер приложения | Go 1.26 или новее с актуальным патчем, `net/http`, `coder/websocket`. Один сервис с аккаунтами, группами, чатами и доступом к голосу. [Релизы Go](https://go.dev/doc/devel/release) · [coder/websocket](https://pkg.go.dev/github.com/coder/websocket) |
 | База данных | PostgreSQL 18, пул `pgx/v5`, SQL-запросы в Go и миграции `goose`. [PostgreSQL](https://www.postgresql.org/support/versioning/) · [pgxpool](https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool) · [Goose](https://pressly.github.io/goose/) |
 | Сервер медиа | LiveKit SFU / WebRTC. Клиент передаёт микрофон и трансляцию напрямую через LiveKit. Go проверяет доступ к комнате и выдаёт токен с разрешениями. [Архитектура LiveKit](https://docs.livekit.io/intro/about/) · [Токены и разрешения](https://docs.livekit.io/frontends/reference/tokens-grants/) |
 
 ```mermaid
 flowchart LR
-    Browser["Flutter Web"] --> Client["Общий код на Dart"]
-    Desktop["Flutter · Windows"] --> Client
+    Browser["веб-клиент"] --> Client["Общий код на TypeScript"]
+    Desktop["Windows и macOS"] --> Client
     Client <-->|"HTTPS · API, WSS · события"| API["Go API"]
     API -->|"SQL"| DB[("PostgreSQL")]
     Client <-->|"WebRTC · микрофон и трансляция"| Media["LiveKit SFU"]
 ```
 
-Переиспользуем виджеты, состояние чата, модели запросов и управление голосовой комнатой. Развёрнутая Flutter Web сборка и маршруты `/v1/` доступны на одном HTTPS-origin. Windows-клиент поставляется отдельной сборкой и подключается к этому же API. Системные функции Windows можно реализовать плагином Flutter. [Flutter platform channels](https://docs.flutter.dev/platform-integration/platform-channels)
+Веб-сборка и маршруты `/v1/` размещаются на одном HTTPS-origin. В браузере и настольной оболочке планируем использовать общие компоненты, модели запросов, состояние чата и управление голосовой комнатой.
 
-Для локальной разработки PostgreSQL запускается через Docker Compose. Go API и Flutter запускаются отдельно. Для медиа можно подключить LiveKit Cloud или отдельный локальный LiveKit. Вариант самостоятельного развёртывания LiveKit предусматривает публичный адрес, TLS и TURN для сетей, где прямое подключение ограничено. [Локальный запуск API](../README.md) · [Развёртывание LiveKit](https://docs.livekit.io/transport/self-hosting/deployment/)
+Для локальной разработки PostgreSQL запускается через Docker Compose. Go API и Vite запускаются отдельно. Для медиа можно подключить LiveKit Cloud или отдельный локальный LiveKit. Вариант самостоятельного развёртывания LiveKit предусматривает публичный адрес, TLS и TURN для сетей, где прямое подключение ограничено. [Локальный запуск API](../README.md) · [Развёртывание LiveKit](https://docs.livekit.io/transport/self-hosting/deployment/)
 
 ## 3. Модель данных
 
@@ -84,13 +84,13 @@ flowchart LR
 1. Клиент запрашивает токен через API. Go проверяет сессию, членство и тип канала, затем подписывает токен с идентификатором пользователя и доступом к конкретной комнате.
 2. Оба клиента подключаются через `livekit_client` и отображают состояния «Подключение», «В комнате» и «Восстановление связи». При необходимости повторного входа клиент получает новый токен через Go.
 3. Переключение между чатами сохраняет подключение к голосу. В MVP пользователь вручную выходит из текущей комнаты или переключается в другую. Deafen отключает входящий звук и микрофон на время действия режима.
-4. Push-to-Talk открывает передачу звука при удержании клавиши и выключает её при отпускании. В браузере он работает при фокусе приложения, а потеря фокуса выключает микрофон. На Windows проверяем глобальное нажатие и отпускание через платформенный код. Выход из комнаты, потеря соединения или сбой обработки клавиши сбрасывают состояние в mute. [Flutter platform channels](https://docs.flutter.dev/platform-integration/platform-channels) · [Глобальные клавиши Windows в hotkey_manager](https://pub.dev/packages/hotkey_manager)
-5. Во Flutter Web выбор источника использует браузерный `getDisplayMedia`. Flutter SDK LiveKit предоставляет выбор окна или экрана на Windows. Для проверки звука включаем его одновременно в игре и в другом приложении и проверяем, что получает подписчик. Микрофон публикуется отдельно. [MDN getDisplayMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia) · [LiveKit Flutter SDK](https://pub.dev/packages/livekit_client#screen-sharing)
+4. Push-to-Talk открывает передачу звука при удержании клавиши и выключает её при отпускании. В браузере он работает при фокусе приложения, а потеря фокуса выключает микрофон. На Windows проверяем глобальное нажатие и отпускание через платформенный код. Выход из комнаты, потеря соединения или сбой обработки клавиши сбрасывают состояние в mute.
+5. В браузере выбор источника использует браузерный `getDisplayMedia`. Для проверки звука включаем его одновременно в игре и в другом приложении и проверяем, что получает подписчик. Микрофон публикуется отдельно. [MDN getDisplayMedia](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia)
 
 ## 6. Доступ и эксплуатация
 
 - Пароли хешируются с Argon2id. Для приглашений и сессий используются случайные токены с ограниченным сроком действия. В БД хранятся хеши этих токенов. Одноразовое приглашение погашается атомарно вместе с добавлением участника. [OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
-- HTTPS и WSS обязательны в альфе. Flutter Web получает cookie сессии с `HttpOnly`, `Secure` и `SameSite=Lax`. Сервер проверяет `Origin` при входе, в изменяющих REST-запросах с cookie и при открытии WebSocket с cookie. Flutter Desktop посылает `X-SpaceVoice-Client: desktop` при регистрации и входе, получает токен сессии из ответа входа и передаёт его в `Authorization: Bearer …` для REST и WebSocket. Проверка членства действует на REST и при подписке на канал. При отзыве сессии экземпляры API закрывают её WebSocket-соединения. [OWASP WebSocket Security](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) · [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
+- HTTPS и WSS обязательны в альфе. Веб-клиент получает cookie сессии с `HttpOnly`, `Secure` и `SameSite=Lax`. Сервер проверяет `Origin` при входе, в изменяющих REST-запросах с cookie и при открытии WebSocket с cookie. Настольный клиент посылает `X-SpaceVoice-Client: desktop` при регистрации и входе, получает токен сессии из ответа входа и передаёт его в `Authorization: Bearer …` для REST и WebSocket. Проверка членства действует на REST и при подписке на канал. При отзыве сессии экземпляры API закрывают её WebSocket-соединения. [OWASP WebSocket Security](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) · [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html)
 - Секреты LiveKit хранятся на сервере. Токен комнаты выдаётся на короткий срок. Если в продукте появится удаление участников из группы, отзыв уже выданного доступа к медиа проверяется отдельно для выбранного варианта LiveKit. [LiveKit Access Tokens & Grants](https://docs.livekit.io/frontends/reference/tokens-grants/)
 - Сервер ограничивает размер тела запроса, параллельную обработку HTTP, входные события WebSocket и одновременное хеширование паролей. Общая квота регистрации и входа хранится в PostgreSQL отдельно для IP и аккаунта. Адрес клиента определяет доверенный прокси с перезаписью X-Real-IP или сам API по TCP-соединению.
 
@@ -106,14 +106,14 @@ flowchart LR
 | Этап | Результат |
 |---|---|
 | Прототип медиа на двух Windows-ПК | Собеседники слышат друг друга во время игры. Push-to-Talk выключает микрофон при отпускании клавиши при свёрнутом клиенте, после Alt+Tab и в полноэкранном режиме. При трансляции приходит изображение и звук выбранной игры |
-| Влияние на игру | На одном ПК повторяем одну сцену в трёх режимах. Сначала запускаем игру, затем добавляем Flutter Web, затем Flutter Desktop. Проверяем свёрнутый чат, голос и голос с трансляцией при одинаковых настройках и составе комнаты. Фиксируем память, CPU/GPU, средний FPS, 99-й перцентиль времени кадра и прерывания голоса |
-| Первый сквозной сценарий | Один пользователь открывает Flutter Web, второй — Flutter на Windows. Оба регистрируются по электронной почте и паролю. Один создаёт группу, второй вступает по приглашению. Они обмениваются сообщениями и входят в одну голосовую комнату. До вступления API отклоняет запрос истории, подписку на события и запрос медиатокена |
+| Влияние на игру | На одном ПК повторяем одну сцену в трёх режимах. Сначала запускаем игру, затем добавляем веб-клиент, затем настольный клиент. Проверяем свёрнутый чат, голос и голос с трансляцией при одинаковых настройках и составе комнаты. Фиксируем память, CPU/GPU, средний FPS, 99-й перцентиль времени кадра и прерывания голоса |
+| Первый сквозной сценарий | Один пользователь открывает веб-клиент, второй — настольный клиент на Windows. Оба регистрируются по электронной почте и паролю. Один создаёт группу, второй вступает по приглашению. Они обмениваются сообщениями и входят в одну голосовую комнату. До вступления API отклоняет запрос истории, подписку на события и запрос медиатокена |
 | Проверка восстановления | При кратком обрыве связи голос показывает состояние переподключения. После восстановления чат догружает пропущенное в правильном порядке. Повтор отправки после сетевого сбоя не создаёт дубликат |
 | Нагрузка на API | Две реплики работают с одной PostgreSQL. Проверяем разные каналы, одного популярного автора или канал, переподключение группы клиентов и повторную отправку. Сохраняем профиль нагрузки и измеренные p95/p99 |
 | Закрытая альфа | Веб-приложение работает в Chrome и Edge, установочная сборка — на чистом Windows 11 x64. Сборка, миграции и восстановление базы воспроизводимы |
 
 ## 8. Интерфейс
 
-Для Flutter Web и Windows используем общий визуальный референс SpaceVoice.
+Текущий этап — интерактивный прототип на тестовых данных. См. [план перехода на React и Liquid Glass](REACT_LIQUID_GLASS.md). Ниже приведён прежний референс компоновки.
 
 [Референс настольного интерфейса](design/spacevoice-desktop-reference.png)

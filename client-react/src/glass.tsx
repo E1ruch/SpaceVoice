@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { GlassCard } from '@/components/liquid-glass'
+import { GlassInput } from '@/components/liquid-glass/glass-input'
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/components/liquid-glass/glass-dropdown-menu'
+
+export function useGlass() {
+  const [available, setAvailable] = useState(
+    () => !!document.createElement('canvas').getContext('webgl2'),
+  )
+  const [enabled, setEnabled] = useState(true)
+  const [reduced, setReduced] = useState(
+    () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+  )
+  useEffect(() => {
+    const motion = matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(motion.matches)
+    const lost = () => setAvailable(false)
+    motion.addEventListener('change', update)
+    document.addEventListener('webglcontextlost', lost, true)
+    return () => {
+      motion.removeEventListener('change', update)
+      document.removeEventListener('webglcontextlost', lost, true)
+    }
+  }, [])
+  return {
+    glass: available && enabled && !reduced,
+    toggle: () => setEnabled(!enabled),
+    reason: reduced
+      ? 'Включено уменьшение движения'
+      : available
+        ? ''
+        : 'WebGL2 недоступен',
+  }
+}
+
+export function Header({
+  glass,
+  children,
+}: {
+  glass: boolean
+  children: ReactNode
+}) {
+  return glass ? (
+    <GlassCard className="bar rounded-[20px]" tint={0.78}>
+      {children}
+    </GlassCard>
+  ) : (
+    <div className="bar">{children}</div>
+  )
+}
+
+export function Search({
+  glass,
+  value,
+  change,
+}: {
+  glass: boolean
+  value: string
+  change: (text: string) => void
+}) {
+  const props = {
+    'aria-label': 'Поиск в канале',
+    placeholder: 'Поиск в канале',
+    value,
+  }
+  return glass ? (
+    <GlassInput
+      {...props}
+      className="w-full field"
+      clearLabel="Очистить поиск"
+      onValueChange={change}
+    />
+  ) : (
+    <div className="field">
+      <input {...props} onChange={(e) => change(e.target.value)} />
+      {value && (
+        <button
+          aria-label="Очистить поиск"
+          onClick={(e) => {
+            change('')
+            e.currentTarget.parentElement?.querySelector('input')?.focus()
+          }}
+        >
+          ×
+        </button>
+      )}
+    </div>
+  )
+}
+
+type Action = { label: string; icon: ReactNode; run?: () => void }
+export function ServerMenu({
+  glass,
+  children,
+  actions,
+  initial,
+}: {
+  glass: boolean
+  children: ReactNode
+  actions: Action[]
+  initial: boolean
+}) {
+  const [open, setOpen] = useState(initial)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (glass || !open) return
+    function outside(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => document.removeEventListener('pointerdown', outside)
+  }, [glass, open])
+  if (glass)
+    return (
+      <GlassDropdownMenu open={open} onOpenChange={setOpen} tempo="quick">
+        <GlassDropdownMenuTrigger className="server">
+          {children}
+        </GlassDropdownMenuTrigger>
+        <GlassDropdownMenuContent align="start" className="popup">
+          {actions.map((a) => (
+            <GlassDropdownMenuItem
+              key={a.label}
+              disabled={!a.run}
+              onSelect={a.run}
+            >
+              {a.icon}
+              {a.label}
+            </GlassDropdownMenuItem>
+          ))}
+        </GlassDropdownMenuContent>
+      </GlassDropdownMenu>
+    )
+  return (
+    <div
+      ref={root}
+      className="relative"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          setOpen(false)
+          e.currentTarget.querySelector('button')?.focus()
+        }
+      }}
+    >
+      <button
+        className="server"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {children}
+      </button>
+      {open && (
+        <div className="popup solid">
+          {actions.map((a) => (
+            <button
+              key={a.label}
+              disabled={!a.run}
+              onClick={() => {
+                setOpen(false)
+                a.run?.()
+              }}
+            >
+              {a.icon}
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

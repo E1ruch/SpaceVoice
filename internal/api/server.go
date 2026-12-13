@@ -72,7 +72,7 @@ func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) 
 	if config.WebDir != "" {
 		index, err := os.Stat(filepath.Join(config.WebDir, "index.html"))
 		if err != nil || !index.Mode().IsRegular() {
-			return nil, errors.New("WEB_DIR must contain the Flutter web build, including index.html")
+			return nil, errors.New("WEB_DIR must contain the web build, including index.html")
 		}
 	}
 	dummy, err := passwordHash("placeholder-for-missing-accounts")
