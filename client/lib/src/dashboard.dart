@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show pi;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,17 @@ import 'models.dart';
 import 'space_dialog.dart';
 import 'style.dart';
 import 'voice.dart';
+
+enum _ServerAction {
+  invite('Пригласить на сервер', Icons.group_add_rounded),
+  settings('Настройки сервера', Icons.settings_rounded),
+  channel('Создать канал', Icons.add_circle_rounded),
+  category('Создать категорию', Icons.create_new_folder_rounded);
+
+  const _ServerAction(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
 
 class Dashboard extends StatefulWidget {
   const Dashboard({
@@ -32,6 +44,8 @@ class Dashboard extends StatefulWidget {
 }
 
 class _DashboardState extends State<Dashboard> {
+  final _searchInput = TextEditingController();
+  final _searchFocus = FocusNode();
   final _draft = TextEditingController();
   final _draftFocus = FocusNode();
   final _scroll = ScrollController();
@@ -45,6 +59,10 @@ class _DashboardState extends State<Dashboard> {
   bool _loading = true;
   bool _loadingSpace = false;
   bool _working = false;
+  bool _membersOpen = false;
+  bool _searching = false;
+  String _query = '';
+  bool _serverMenuOpen = false;
   int _spaceGeneration = 0;
   int _groupsGeneration = 0;
   ChatFeed? _sendingFeed;
@@ -64,7 +82,7 @@ class _DashboardState extends State<Dashboard> {
   void _feedChanged() {
     final atBottom = !_scroll.hasClients || _scroll.position.extentAfter < 72;
     _refresh();
-    if (atBottom) _scrollToLatest();
+    if (atBottom && _query.isEmpty) _scrollToLatest();
   }
 
   void _scrollToLatest() {
@@ -152,6 +170,9 @@ class _DashboardState extends State<Dashboard> {
       if (channel != null) _feed!.channel = channel;
       return;
     }
+    _searching = false;
+    _searchInput.clear();
+    _query = '';
     _feed?.dispose();
     _feed = channel == null
         ? null
@@ -338,19 +359,36 @@ class _DashboardState extends State<Dashboard> {
         body: SafeArea(
           child: Column(
             children: [
-              _topBar(showChannels, showMembers),
+              _topBar(showChannels),
               Expanded(
                 child: Row(
                   children: [
                     if (showChannels)
                       SizedBox(width: 318, child: _navigation()),
-                    Expanded(child: _center()),
+                    Expanded(child: _center(showMembers)),
                     if (showMembers)
-                      SizedBox(
-                        width: 246,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 12, bottom: 12),
-                          child: _peoplePane(),
+                      TweenAnimationBuilder<double>(
+                        tween: Tween(end: _membersOpen ? 1.0 : 0.0),
+                        duration: _motion,
+                        curve: Curves.easeOutCubic,
+                        builder: (_, progress, child) => progress == 0
+                            ? const SizedBox.shrink()
+                            : ClipRect(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  widthFactor: progress,
+                                  child: child,
+                                ),
+                              ),
+                        child: SizedBox(
+                          width: 246,
+                          child: Padding(
+                            padding: const EdgeInsets.only(
+                              right: 12,
+                              bottom: 12,
+                            ),
+                            child: _peoplePane(),
+                          ),
                         ),
                       ),
                   ],
@@ -370,7 +408,7 @@ class _DashboardState extends State<Dashboard> {
   static const _panelColor = Color(0xfff3f7f6);
   static const _panelRadius = BorderRadius.all(Radius.circular(20));
 
-  Widget _topBar(bool showChannels, bool showMembers) => Container(
+  Widget _topBar(bool showChannels) => Container(
     height: 62,
     padding: EdgeInsets.symmetric(horizontal: showChannels ? 20 : 6),
     child: Row(
@@ -389,14 +427,6 @@ class _DashboardState extends State<Dashboard> {
             child: FittedBox(fit: BoxFit.scaleDown, child: Wordmark()),
           ),
         ),
-        if (!showMembers && _space != null)
-          Builder(
-            builder: (context) => IconButton(
-              tooltip: 'Открыть участников',
-              onPressed: () => Scaffold.of(context).openEndDrawer(),
-              icon: const Icon(Icons.group_outlined),
-            ),
-          ),
         PopupMenuButton<String>(
           tooltip: 'Меню аккаунта',
           onSelected: (_) => _action(widget.onLogout),
@@ -496,6 +526,8 @@ class _DashboardState extends State<Dashboard> {
             child: Column(
               children: [
                 _spaceHeading(),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                const SizedBox(height: 8),
                 Expanded(
                   child: _loadingSpace && _channels.isEmpty
                       ? const Center(child: CircularProgressIndicator())
@@ -538,28 +570,21 @@ class _DashboardState extends State<Dashboard> {
     ),
   );
 
-  Widget _spaceHeading() => Padding(
-    padding: const EdgeInsets.fromLTRB(17, 10, 9, 10),
-    child: Row(
+  Widget _spaceHeading() {
+    final space = _space;
+    final owner = space?.role == 'owner';
+    final title = Row(
       children: [
-        if (_space != null) ...[
-          if (_space!.logo case final logo?)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(9),
-              child: Image.memory(
-                logo,
-                width: 28,
-                height: 28,
-                fit: BoxFit.cover,
-              ),
-            )
-          else
-            const Icon(Icons.park_rounded, color: green, size: 24),
+        if (space?.logo case final logo?) ...[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Image.memory(logo, width: 28, height: 28, fit: BoxFit.cover),
+          ),
           const SizedBox(width: 8),
         ],
-        Expanded(
+        Flexible(
           child: Text(
-            _space?.name ?? 'Мои серверы',
+            space?.name ?? 'Мои серверы',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
@@ -569,15 +594,92 @@ class _DashboardState extends State<Dashboard> {
             ),
           ),
         ),
-        if (_space?.role == 'owner')
-          IconButton(
-            tooltip: 'Пригласить друга',
-            onPressed: _working ? null : _invite,
-            icon: const Icon(Icons.person_add_alt_1_outlined, size: 20),
+        if (owner) ...[
+          const SizedBox(width: 4),
+          AnimatedRotation(
+            turns: _serverMenuOpen ? .5 : 0,
+            duration: _motion,
+            child: const Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 20,
+              color: ink,
+            ),
           ),
+        ],
       ],
-    ),
-  );
+    );
+    return Container(
+      height: 62,
+      padding: const EdgeInsets.only(left: 17, right: 9),
+      child: Row(
+        children: [
+          Expanded(
+            child: owner
+                ? PopupMenuButton<_ServerAction>(
+                    tooltip: 'Меню сервера',
+                    enabled: !_working,
+                    position: PopupMenuPosition.under,
+                    color: Colors.white,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 5,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: const BorderSide(color: line),
+                    ),
+                    onOpened: () => setState(() => _serverMenuOpen = true),
+                    onCanceled: () => setState(() => _serverMenuOpen = false),
+                    onSelected: (action) {
+                      setState(() => _serverMenuOpen = false);
+                      if (action == _ServerAction.invite) _invite();
+                      if (action == _ServerAction.channel) {
+                        _createChannel('text');
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      for (final action in _ServerAction.values)
+                        PopupMenuItem(
+                          value: action,
+                          height: 44,
+                          enabled:
+                              action == _ServerAction.invite ||
+                              action == _ServerAction.channel,
+                          child: Row(
+                            children: [
+                              Icon(
+                                action.icon,
+                                size: 19,
+                                color: action == _ServerAction.invite
+                                    ? green
+                                    : null,
+                              ),
+                              const SizedBox(width: 10),
+                              Flexible(
+                                child: Text(
+                                  action.label,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                    child: SizedBox(height: 44, child: title),
+                  )
+                : title,
+          ),
+          if (owner)
+            IconButton(
+              tooltip: 'Пригласить друга',
+              onPressed: _working ? null : _invite,
+              icon: const Icon(Icons.group_add_rounded, size: 21),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _section(String name, String kind) {
     final key = (_space!.id, kind);
@@ -816,7 +918,7 @@ class _DashboardState extends State<Dashboard> {
     ),
   );
 
-  Widget _center() {
+  Widget _center(bool inlineMembers) {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final space = _space;
     if (space == null) {
@@ -829,8 +931,10 @@ class _DashboardState extends State<Dashboard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(height: 16),
-                  _banner('Ваш первый сервер', 'Каналы для переписки и голоса'),
+                  Text(
+                    'Ваш первый сервер',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
                   const SizedBox(height: 18),
                   Wrap(
                     spacing: 10,
@@ -869,41 +973,84 @@ class _DashboardState extends State<Dashboard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            key: const Key('channel-header'),
+            height: 56,
+            margin: const EdgeInsets.symmetric(horizontal: 18),
+            padding: const EdgeInsets.only(left: 14, right: 6),
+            decoration: const BoxDecoration(
+              color: _panelColor,
+              borderRadius: _panelRadius,
+            ),
             child: Row(
               children: [
-                Icon(
-                  feed?.channel.isPrivate == true
-                      ? Icons.lock_outline_rounded
-                      : Icons.tag_rounded,
-                  color: green,
-                  size: 21,
-                ),
-                const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    feed?.channel.name ?? 'Каналы',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w800,
-                    ),
+                  child: LayoutBuilder(
+                    builder: (_, constraints) {
+                      final width = constraints.maxWidth;
+                      final titleWidth = width < 300 ? 116.0 : 180.0;
+                      final searchWidth = (width - titleWidth).clamp(
+                        0.0,
+                        300.0,
+                      );
+                      return Row(
+                        children: [
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (_, available) => _channelTitle(
+                                feed,
+                                inlineMembers,
+                                available.maxWidth,
+                              ),
+                            ),
+                          ),
+                          AnimatedSwitcher(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 300),
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            transitionBuilder: (child, animation) =>
+                                SizeTransition(
+                                  axis: Axis.horizontal,
+                                  alignment: Alignment.centerRight,
+                                  sizeFactor: animation,
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                ),
+                            child: _searching
+                                ? SizedBox(
+                                    width: searchWidth,
+                                    height: 36,
+                                    child: _searchField(),
+                                  )
+                                : null,
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
-                if (feed != null && !feed.connected && !feed.loading)
-                  const Tooltip(
-                    message: 'Восстановление соединения',
-                    child: Icon(
-                      Icons.cloud_off_outlined,
-                      color: muted,
-                      size: 18,
+                if (feed != null)
+                  IconButton(
+                    tooltip: _searching ? 'Закрыть поиск' : 'Поиск по каналу',
+                    onPressed: _toggleSearch,
+                    icon: AnimatedRotation(
+                      duration: _motion,
+                      turns: _searching ? .5 : 0,
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        _searching ? Icons.close_rounded : Icons.search_rounded,
+                        color: _searching ? green : muted,
+                        size: 23,
+                      ),
                     ),
                   ),
               ],
             ),
           ),
+          const Divider(height: 13, indent: 18, endIndent: 18),
           Expanded(
             child: feed == null
                 ? Center(
@@ -926,7 +1073,7 @@ class _DashboardState extends State<Dashboard> {
                         child: child,
                       ),
                     ),
-                    child: _conversation(feed, space),
+                    child: _conversation(feed),
                   ),
           ),
           if (feed != null) _composer(feed),
@@ -935,68 +1082,167 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Widget _banner(String title, String subtitle) => ClipRRect(
-    borderRadius: _panelRadius,
-    child: SizedBox(
-      height: (MediaQuery.sizeOf(context).height * .22).clamp(138.0, 185.0),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          const ColoredBox(color: darkGreen),
-          Image.asset(forestImage, fit: BoxFit.cover),
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Colors.transparent, Color(0xb90a231a)],
-                stops: [.28, 1],
-              ),
+  void _toggleSearch() {
+    setState(() {
+      _searching = !_searching;
+      _searchInput.clear();
+      _query = '';
+    });
+  }
+
+  Widget _searchField() => CallbackShortcuts(
+    key: const ValueKey('channel-search'),
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): _toggleSearch},
+    child: Focus(
+      canRequestFocus: false,
+      child: Builder(
+        builder: (context) => DecoratedBox(
+          key: const Key('search-frame'),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Focus.of(context).hasFocus ? green : line,
+              width: 1.5,
             ),
           ),
-          Positioned(
-            left: 23,
-            right: 16,
-            bottom: 20,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          child: Padding(
+            padding: const EdgeInsets.only(left: 12, right: 2),
+            child: Row(
               children: [
-                Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 30,
-                    height: 1.03,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -.7,
+                Expanded(
+                  child: TextField(
+                    controller: _searchInput,
+                    focusNode: _searchFocus,
+                    autofocus: true,
+                    style: const TextStyle(fontSize: 14, height: 1.3),
+                    cursorHeight: 17,
+                    textInputAction: TextInputAction.search,
+                    onChanged: (value) {
+                      if (_searching) {
+                        setState(() => _query = value.trim().toLowerCase());
+                      }
+                    },
+                    decoration: const InputDecoration(
+                      hintText: 'Поиск',
+                      hintStyle: TextStyle(
+                        fontSize: 14,
+                        color: muted,
+                        height: 1.3,
+                      ),
+                      isCollapsed: true,
+                      filled: false,
+                      contentPadding: EdgeInsets.zero,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Color(0xffe6f4ee),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                if (_searchInput.text.isNotEmpty)
+                  TextFieldTapRegion(
+                    child: IconButton(
+                      tooltip: 'Очистить поиск',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(
+                        Icons.cancel_rounded,
+                        size: 17,
+                        color: muted,
+                      ),
+                      onPressed: () {
+                        _searchInput.clear();
+                        setState(() => _query = '');
+                        _searchFocus.requestFocus();
+                      },
+                    ),
                   ),
-                ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     ),
   );
 
-  Widget _conversation(ChatFeed feed, Space space) {
-    final messages = feed.messages;
+  Widget _channelTitle(ChatFeed? feed, bool inlineMembers, double width) {
+    final compact = width < 260;
+    return Row(
+      key: const ValueKey('channel-title'),
+      children: [
+        Icon(
+          feed?.channel.isPrivate == true
+              ? Icons.lock_outline_rounded
+              : Icons.tag_rounded,
+          color: green,
+          size: 21,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            feed?.channel.name ?? 'Каналы',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+          ),
+        ),
+        if (feed != null && !feed.connected && !feed.loading)
+          const Tooltip(
+            message: 'Восстановление соединения',
+            child: Icon(Icons.cloud_off_outlined, color: muted, size: 18),
+          ),
+        if (feed != null && width >= 205) ...[
+          SizedBox(width: compact ? 6 : 14),
+          const Tooltip(
+            message: 'Уведомления канала',
+            child: Icon(Icons.notifications_rounded, color: muted, size: 22),
+          ),
+          SizedBox(width: compact ? 9 : 16),
+          Tooltip(
+            message: 'Закреплённые сообщения',
+            child: Transform.rotate(
+              angle: pi / 4,
+              child: const Icon(Icons.push_pin_rounded, color: muted, size: 21),
+            ),
+          ),
+        ],
+        SizedBox(width: compact ? 0 : 6),
+        Builder(
+          builder: (context) => IconButton(
+            tooltip: inlineMembers && _membersOpen
+                ? 'Скрыть участников'
+                : 'Открыть участников',
+            onPressed: () {
+              if (inlineMembers) {
+                setState(() => _membersOpen = !_membersOpen);
+              } else {
+                Scaffold.of(context).openEndDrawer();
+              }
+            },
+            icon: Icon(
+              Icons.group_rounded,
+              size: 23,
+              color: inlineMembers && _membersOpen ? green : muted,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _conversation(ChatFeed feed) {
+    final messages = _query.isEmpty
+        ? feed.messages
+        : feed.messages
+              .where((message) => message.text.toLowerCase().contains(_query))
+              .toList();
     final content = <Widget>[
-      _banner(space.name, '# ${feed.channel.name}'),
-      const SizedBox(height: 16),
       if (feed.canLoadEarlier)
         Center(
           child: TextButton(
@@ -1024,7 +1270,9 @@ class _DashboardState extends State<Dashboard> {
                 ? const CircularProgressIndicator()
                 : Text(
                     feed.failure ??
-                        'Здесь пока тихо. Напишите первое сообщение.',
+                        (_query.isNotEmpty
+                            ? 'В загруженных сообщениях совпадений нет.'
+                            : 'Здесь пока тихо. Напишите первое сообщение.'),
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: muted),
                   ),
@@ -1032,13 +1280,15 @@ class _DashboardState extends State<Dashboard> {
         ),
     ];
     return CustomScrollView(
-      key: ValueKey(feed.channel.id),
-      controller: _scroll,
+      key: PageStorageKey((feed.channel.id, _query.isNotEmpty)),
+      controller: _query.isEmpty ? _scroll : null,
+      primary: false,
       slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
-          sliver: SliverList.list(children: content),
-        ),
+        if (content.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            sliver: SliverList.list(children: content),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
           sliver: SliverList.builder(
@@ -1214,6 +1464,20 @@ class _DashboardState extends State<Dashboard> {
                 onPressed: _reloadMembers,
                 icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
+              Builder(
+                builder: (context) => IconButton(
+                  tooltip: 'Закрыть участников',
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                  onPressed: () {
+                    final scaffold = Scaffold.of(context);
+                    if (scaffold.isEndDrawerOpen) {
+                      scaffold.closeEndDrawer();
+                    } else {
+                      setState(() => _membersOpen = false);
+                    }
+                  },
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 4),
@@ -1292,6 +1556,8 @@ class _DashboardState extends State<Dashboard> {
   void dispose() {
     _feed?.dispose();
     _voice.dispose();
+    _searchInput.dispose();
+    _searchFocus.dispose();
     _draft.dispose();
     _draftFocus.dispose();
     _scroll.dispose();

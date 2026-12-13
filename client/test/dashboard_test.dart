@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:spacevoice/src/api.dart';
@@ -129,7 +130,60 @@ void main() {
         tester.widget<Material>(panel).borderRadius,
         BorderRadius.circular(20),
       );
+      expect(find.text('Участники'), findsNothing);
+      await tester.tap(find.byTooltip('Открыть участников'));
+      await tester.pumpAndSettle();
       expect(find.text('Участники'), findsOneWidget);
+      await tester.tap(find.byTooltip('Скрыть участников'));
+      await tester.pumpAndSettle();
+      expect(find.text('Участники'), findsNothing);
+      await tester.tap(find.byTooltip('Поиск по каналу'));
+      await tester.pumpAndSettle();
+      final search = find.descendant(
+        of: find.byKey(const ValueKey('channel-search')),
+        matching: find.byType(TextField),
+      );
+      final frame = find.byKey(const Key('search-frame'));
+      expect(tester.getSize(frame), const Size(300, 36));
+      final bounds = tester.getRect(frame);
+      expect(
+        tester.getCenter(find.text('Поиск')).dy,
+        closeTo(bounds.center.dy, 1),
+      );
+      final editable = tester
+          .state<EditableTextState>(
+            find.descendant(of: search, matching: find.byType(EditableText)),
+          )
+          .renderEditable;
+      final caret = editable.getLocalRectForCaret(
+        const TextPosition(offset: 0),
+      );
+      expect(
+        editable.localToGlobal(caret.center).dy,
+        closeTo(bounds.center.dy, 2),
+      );
+      expect(caret.height, lessThan(bounds.height - 8));
+      expect(
+        tester.getCenter(search).dy,
+        tester.getCenter(find.byTooltip('Закрыть поиск')).dy,
+      );
+      expect(find.byTooltip('Закреплённые сообщения'), findsOneWidget);
+      await tester.enterText(search, 'ВОСЕМЬ');
+      await tester.pumpAndSettle();
+      expect(find.text('Сегодня собираемся в восемь?'), findsOneWidget);
+      expect(find.text('Я с вами!'), findsNothing);
+      final clear = find.byTooltip('Очистить поиск');
+      expect(bounds.contains(tester.getCenter(clear)), isTrue);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(clear, findsNothing);
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(search).focusNode!.hasFocus, isTrue);
+      expect(find.text('Я с вами!'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(search, findsNothing);
+      expect(find.text('Я с вами!'), findsOneWidget);
       expect(
         tester.getCenter(find.byTooltip('Меню аккаунта')).dx,
         greaterThan(1200),
@@ -137,6 +191,23 @@ void main() {
       await tester.tap(find.text('новости'));
       await tester.pumpAndSettle();
       expect(find.text('Написать в #новости'), findsOneWidget);
+      final header = find.byKey(const Key('channel-header'));
+      final decoration =
+          tester.widget<Container>(header).decoration as BoxDecoration;
+      expect(decoration.borderRadius, BorderRadius.circular(20));
+      final bell = find.descendant(
+        of: header,
+        matching: find.byTooltip('Уведомления канала'),
+      );
+      final pin = find.descendant(
+        of: header,
+        matching: find.byTooltip('Закреплённые сообщения'),
+      );
+      expect(tester.getCenter(bell).dx, lessThan(tester.getCenter(pin).dx));
+      expect(
+        find.descendant(of: header, matching: find.text('новости')),
+        findsOneWidget,
+      );
       final send = find.byKey(const Key('send-message'));
       expect(tester.widget<IconButton>(send).onPressed, isNull);
       await tester.enterText(find.byKey(const Key('message-input')), 'Привет');
@@ -146,12 +217,36 @@ void main() {
         await tester.binding.setSurfaceSize(Size(width, 580));
         await tester.pumpAndSettle();
         expect(find.byTooltip('Открыть участников'), findsOneWidget);
+        expect(
+          tester.getBottomLeft(header).dy,
+          lessThanOrEqualTo(
+            tester.getTopLeft(find.byType(CustomScrollView).last).dy,
+          ),
+        );
         expect(tester.takeException(), isNull);
       }
+      await tester.tap(find.byTooltip('Открыть участников'));
+      await tester.pumpAndSettle();
+      expect(find.text('Участники'), findsOneWidget);
+      await tester.tap(find.byTooltip('Закрыть участников'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Поиск по каналу'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(frame).width, inInclusiveRange(90, 299));
+      await tester.tap(find.byTooltip('Закрыть поиск'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Открыть каналы'));
       await tester.pumpAndSettle();
       expect(panel, findsOneWidget);
-      await tester.tap(find.byTooltip('Добавить текстовый канал'));
+      expect(find.byTooltip('Добавить текстовый канал'), findsOneWidget);
+      expect(find.byIcon(Icons.park_rounded), findsNothing);
+      expect(find.byTooltip('Пригласить друга'), findsOneWidget);
+      await tester.tap(find.byTooltip('Меню сервера'));
+      await tester.pumpAndSettle();
+      expect(find.text('Пригласить на сервер'), findsOneWidget);
+      expect(find.text('Настройки сервера'), findsOneWidget);
+      expect(find.text('Создать категорию'), findsOneWidget);
+      await tester.tap(find.text('Создать канал'));
       await tester.pumpAndSettle();
       expect(find.text('Приватный канал'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
