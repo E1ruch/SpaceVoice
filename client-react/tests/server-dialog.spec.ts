@@ -70,7 +70,7 @@ for (const join of [false, true]) {
   test(
     'Action Button ждёт ответа и допускает повтор · ' +
       (join ? 'код' : 'создание'),
-    async ({ page }, info) => {
+    async ({ page }) => {
       await mockApi(page)
       await page.goto('/')
       await page.getByRole('button', { name: 'Добавить сервер' }).click()
@@ -126,17 +126,15 @@ for (const join of [false, true]) {
       )
       if (supported) {
         await expect(action).toHaveAttribute('data-state', 'pending')
-        await expect(wave).toHaveCount(1)
+        await expect(page.locator('html[data-sweep]')).toHaveCount(1)
       }
       await expect(status).toHaveText(join ? 'Вы на сервере' : 'Сервер создан')
       if (supported) {
         await expect(dialog).toBeVisible()
-        await page.waitForTimeout(700)
-        await page.screenshot({ path: info.outputPath('sweep.png') })
-        // The old fixed 1100 ms dismissal would cut off the fading ring.
-        await page.waitForTimeout(600)
-        await expect(dialog).toBeVisible()
-        await expect(wave).toHaveCount(0, { timeout: 10000 })
+        await expect(page.locator('html[data-sweep]')).toHaveCount(0)
+        // The modal should already be gone while the particles are fading.
+        await expect(dialog).toHaveCount(0, { timeout: 500 })
+        await expect(wave).toHaveCount(1)
       }
       await expect(dialog).toHaveCount(0)
       expect(attempts).toBe(2)

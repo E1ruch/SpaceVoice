@@ -71,21 +71,21 @@ export function Dialogs({
   useEffect(() => {
     if (!added) return
     const dismiss = () => modal.current?.close()
-    // Liquid Glass removes its canvas only after the last frame. The view
-    // transition itself can finish earlier, while the ring is still fading.
-    const wave = document.querySelector('body > canvas[data-sweep-band]')
-    if (!wave) {
+    // The view transition ends when the ring clears the screen. Its canvas
+    // stays mounted for the trailing particles, which can fade over the chat.
+    const root = document.documentElement
+    if (!root.hasAttribute('data-sweep')) {
       // No sweep (reduced motion or unsupported browser). Show the check.
       const timer = window.setTimeout(dismiss, 1100)
       return () => window.clearTimeout(timer)
     }
     const observer = new MutationObserver(() => {
-      if (!wave.isConnected) {
+      if (!root.hasAttribute('data-sweep')) {
         observer.disconnect()
         dismiss()
       }
     })
-    observer.observe(document.body, { childList: true })
+    observer.observe(root, { attributeFilter: ['data-sweep'] })
     return () => observer.disconnect()
   }, [added])
   async function addServer() {
