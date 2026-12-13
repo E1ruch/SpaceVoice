@@ -393,6 +393,7 @@ export function App({
       )}
       {dialog && (
         <Dialogs
+          glass={glass}
           dialog={dialog}
           user={user}
           space={space}

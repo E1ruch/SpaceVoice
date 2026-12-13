@@ -28,7 +28,7 @@ test('Регистрация, вход, первый сервер с логот�
     password: 'example secret',
   })
   await page.getByLabel('Название сервера').fill('Фотографии')
-  await page.getByRole('button', { name: 'По коду' }).click()
+  await page.getByRole('radio', { name: 'По коду' }).click()
   await page.getByText('Создание', { exact: true }).click()
   await expect(page.getByLabel('Название сервера')).toHaveValue('Фотографии')
   const image = await page.screenshot({
@@ -38,7 +38,10 @@ test('Регистрация, вход, первый сервер с логот�
     .locator('input[type=file]')
     .setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: image })
   await expect(page.getByAltText('Логотип сервера')).toBeVisible()
-  await page.getByText('Создать сервер', { exact: true }).click()
+  await page.getByRole('button', { name: 'Создать сервер' }).click()
+  await expect(
+    page.locator('dialog button[type=submit] [role=status]'),
+  ).toHaveText('Сервер создан')
   await expect(page.locator('.server')).toHaveText('Фотографии')
   const png = Buffer.from(
     String(
@@ -48,6 +51,7 @@ test('Регистрация, вход, первый сервер с логот�
     'base64',
   )
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([96, 96])
+  await expect(page.locator('dialog')).toHaveCount(0, { timeout: 10000 })
   await page.getByLabel('Профиль').click()
   await page.getByText('Выйти', { exact: true }).click()
   await expect(
@@ -102,9 +106,12 @@ test('Вступление по коду и права участника', asyn
   const requests = await mockApi(page)
   await page.goto('/')
   await page.getByLabel('Добавить сервер').click()
-  await page.getByRole('button', { name: 'По коду' }).click()
+  await page.getByRole('radio', { name: 'По коду' }).click()
   await page.getByLabel('Код приглашения').fill(' ABC ')
-  await page.getByText('Присоединиться').click()
+  await page.getByLabel('Код приглашения').press('Enter')
+  await expect(
+    page.locator('dialog button[type=submit] [role=status]'),
+  ).toHaveText('Вы на сервере')
   await expect(page.locator('.spaceName')).toHaveText('Вторая группа')
   expect(requests.find((r) => r.path === 'invites/accept')?.body).toEqual({
     code: 'ABC',

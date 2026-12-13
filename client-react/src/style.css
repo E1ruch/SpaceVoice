@@ -668,16 +668,6 @@ form select {
   padding: 11px 14px;
   font-size: 16px;
 }
-form input[type='file'] {
-  font-size: 13px;
-  padding: 10px;
-}
-::file-selector-button {
-  cursor: pointer;
-  margin-right: 8px;
-  color: white;
-  font-weight: 600;
-}
 form .loginInput {
   margin-top: 7px;
   height: 46px !important;
@@ -767,11 +757,6 @@ form .check:not([hidden]) {
   display: grid;
   grid-template-columns: 78px 1fr;
   gap: 10px;
-}
-.preview {
-  margin: 12px auto;
-  width: 72px;
-  border-radius: 18px;
 }
 .rail img {
   width: 46px;

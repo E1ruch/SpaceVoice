@@ -9,6 +9,15 @@ import {
   type User,
 } from './api'
 import { thumbnail } from './logo'
+import { GlassActionButton } from '@/components/liquid-glass'
+import { GlassTabsBasic } from './components/glass-tabs-basic'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  Cancel01Icon,
+  Delete02Icon,
+  ImageAdd01Icon,
+} from '@hugeicons/core-free-icons'
+import './server-dialog.css'
 
 export const invite = 'Пригласить на сервер'
 export const create = 'Создать канал'
@@ -17,6 +26,7 @@ export const rename = 'Переименовать канал'
 export const grant = 'Выдать доступ'
 export type Dialog = { title: string; target?: Channel; kind?: Channel['kind'] }
 type Props = {
+  glass: boolean
   dialog: Dialog
   user: User
   space?: Space
@@ -27,6 +37,7 @@ type Props = {
   endSession: () => void
 }
 export function Dialogs({
+  glass,
   dialog: { title, target, kind },
   user,
   space,
@@ -38,6 +49,10 @@ export function Dialogs({
 }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
   const [join, setJoin] = useState(false)
+  const [serverName, setServerName] = useState('')
+  const [code, setCode] = useState('')
+  const [added, setAdded] = useState(false)
+  const addedId = useRef('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [logo, setLogo] = useState<string>()
@@ -53,6 +68,48 @@ export function Dialogs({
   useEffect(() => {
     modal.current?.showModal()
   }, [])
+  useEffect(() => {
+    if (!added) return
+    const dismiss = () => modal.current?.close()
+    // Liquid Glass removes its canvas only after the last frame. The view
+    // transition itself can finish earlier, while the ring is still fading.
+    const wave = document.querySelector('body > canvas[data-sweep-band]')
+    if (!wave) {
+      // No sweep (reduced motion or unsupported browser). Show the check.
+      const timer = window.setTimeout(dismiss, 1100)
+      return () => window.clearTimeout(timer)
+    }
+    const observer = new MutationObserver(() => {
+      if (!wave.isConnected) {
+        observer.disconnect()
+        dismiss()
+      }
+    })
+    observer.observe(document.body, { childList: true })
+    return () => observer.disconnect()
+  }, [added])
+  async function addServer() {
+    setBusy(true)
+    setError('')
+    const id = join
+      ? (
+          await api<{ space_id: string }>('invites/accept', {
+            code: code.trim(),
+          })
+        ).space_id
+      : (await api<Space>('spaces', { name: serverName.trim(), logo })).id
+    addedId.current = id
+    if (!glass) revealServer()
+  }
+  function revealServer() {
+    selectSpace(addedId.current)
+    setAdded(true)
+  }
+  function showError(err: unknown) {
+    if (err instanceof ApiError && err.code === 'invalid_session') endSession()
+    else setError(explain(err))
+    setBusy(false)
+  }
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
     [invite]: 'Создать код',
@@ -68,17 +125,6 @@ export function Dialogs({
         await api('auth/logout', {})
         endSession()
         return
-      case add: {
-        const id = join
-          ? (
-              await api<{ space_id: string }>('invites/accept', {
-                code: value('code'),
-              })
-            ).space_id
-          : (await api<Space>('spaces', { name: value('name'), logo })).id
-        selectSpace(id)
-        break
-      }
       case invite:
         setResult(await api(path + '/invites', {}))
         return
@@ -117,13 +163,15 @@ export function Dialogs({
   return (
     <dialog
       ref={modal}
+      aria-labelledby="dialog-title"
+      className={title === add ? 'serverDialog' : undefined}
       onCancel={(e) => {
         if (busy) e.preventDefault()
       }}
       onClose={close}
     >
       <div className="line">
-        <b>{title}</b>
+        <b id="dialog-title">{title}</b>
         <button
           type="button"
           className="tool"
@@ -131,38 +179,32 @@ export function Dialogs({
           disabled={busy}
           onClick={close}
         >
-          ×
+          <HugeiconsIcon icon={Cancel01Icon} size={19} aria-hidden />
         </button>
       </div>
       {title === add && (
-        <div className="tabs">
-          {['Создание', 'По коду'].map((name, i) => (
-            <button
-              key={name}
-              disabled={busy}
-              aria-pressed={join === !!i}
-              onClick={() => {
-                setJoin(!!i)
-                setError('')
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
+        <GlassTabsBasic
+          glass={glass}
+          disabled={busy}
+          value={join ? 'join' : 'create'}
+          onValueChange={(mode) => {
+            setJoin(mode === 'join')
+            setError('')
+          }}
+        />
       )}
       <form
+        id={title === add ? 'add-server-form' : undefined}
         onSubmit={async (e) => {
           e.preventDefault()
-          if (busy) return
+          // The associated GlassActionButton handles both clicks and implicit Enter.
+          if (title === add || busy) return
           setBusy(true)
           setError('')
           try {
             await submit(new FormData(e.currentTarget))
           } catch (err) {
-            if (err instanceof ApiError && err.code === 'invalid_session')
-              endSession()
-            else setError(explain(err))
+            showError(err)
           } finally {
             setBusy(false)
           }
@@ -177,16 +219,25 @@ export function Dialogs({
           )}
           {title === add && (
             <>
-              <div hidden={join}>
+              <div className="serverPane" hidden={join}>
                 <label>
                   Название сервера
-                  <input name="name" disabled={join} required maxLength={80} />
+                  <input
+                    name="name"
+                    disabled={join}
+                    required
+                    maxLength={80}
+                    value={serverName}
+                    onChange={(e) => setServerName(e.target.value)}
+                    placeholder="Например, Орбита"
+                  />
                 </label>
-                <label>
-                  Логотип · PNG или JPEG до 5 МБ
+                <div className="logoRow">
                   <input
                     ref={fileInput}
                     type="file"
+                    hidden
+                    aria-label="Файл логотипа"
                     accept="image/png,image/jpeg"
                     disabled={processing || join}
                     onChange={async (e) => {
@@ -208,37 +259,76 @@ export function Dialogs({
                       }
                     }}
                   />
-                </label>
-                {logo && (
-                  <img
-                    className="preview"
-                    alt="Логотип сервера"
-                    src={'data:image/png;base64,' + logo}
-                  />
-                )}
-                {logoError && <p role="alert">{logoError}</p>}
-                {(logo || logoError) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setLogo(undefined)
-                      setLogoError('')
-                      if (fileInput.current) fileInput.current.value = ''
-                    }}
+                    className="chooseLogo"
+                    disabled={processing || join}
+                    onClick={() => fileInput.current?.click()}
                   >
-                    Убрать логотип
+                    <span className="logoTile">
+                      {logo ? (
+                        <img
+                          alt="Логотип сервера"
+                          src={'data:image/png;base64,' + logo}
+                        />
+                      ) : (
+                        <HugeiconsIcon
+                          icon={ImageAdd01Icon}
+                          size={23}
+                          aria-hidden
+                        />
+                      )}
+                    </span>
+                    <span>
+                      {processing
+                        ? 'Загрузка…'
+                        : logo
+                          ? 'Изменить логотип'
+                          : 'Добавить логотип'}
+                      <span className="hint">PNG или JPEG до 5 МБ</span>
+                    </span>
                   </button>
-                )}
+                  {(logo || logoError) && (
+                    <button
+                      type="button"
+                      className="removeLogo"
+                      aria-label="Убрать логотип"
+                      title="Убрать логотип"
+                      onClick={() => {
+                        setLogo(undefined)
+                        setLogoError('')
+                        if (fileInput.current) fileInput.current.value = ''
+                      }}
+                    >
+                      <HugeiconsIcon
+                        icon={Delete02Icon}
+                        size={18}
+                        aria-hidden
+                      />
+                    </button>
+                  )}
+                </div>
+                {logoError && <p role="alert">{logoError}</p>}
               </div>
-              <label hidden={!join}>
-                Код приглашения
-                <input
-                  name="code"
-                  disabled={!join}
-                  required
-                  autoComplete="off"
-                />
-              </label>
+              <div className="serverPane" hidden={!join}>
+                <label>
+                  Код приглашения
+                  <input
+                    name="code"
+                    disabled={!join}
+                    required
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    placeholder="Вставьте код"
+                  />
+                </label>
+                <p className="hint">
+                  Одноразовый код можно получить у владельца сервера.
+                </p>
+              </div>
             </>
           )}
           {title === invite &&
@@ -353,20 +443,47 @@ export function Dialogs({
           {!buttons[title] && <p>Эта функция пока недоступна.</p>}
           {error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
-          {buttons[title] && !result && !notice && (
+          {title !== add && buttons[title] && !result && !notice && (
             <button
               type="submit"
-              disabled={
-                busy ||
-                (title === add && !join && (processing || !!logoError)) ||
-                (title === grant && !candidates.length)
-              }
+              disabled={busy || (title === grant && !candidates.length)}
             >
               {busy ? 'Подождите…' : buttons[title]}
             </button>
           )}
         </fieldset>
       </form>
+      {title === add && (
+        <div className="mt-6 flex justify-center">
+          <GlassActionButton
+            type="submit"
+            form="add-server-form"
+            material="tinted"
+            size="lg"
+            className="bg-white text-neutral-950"
+            resetKey={join}
+            disabled={
+              join
+                ? !code.trim()
+                : !serverName.trim() || processing || !!logoError
+            }
+            pendingLabel={join ? 'Вступаем…' : 'Создаём…'}
+            successLabel={join ? 'Вы на сервере' : 'Сервер создан'}
+            sweep={
+              glass && {
+                from: 'center',
+                colors: ['#0b3fb8', '#0a6cff', '#5aa9ff', '#d6e9ff'],
+                tune: { beat: 1400 },
+                change: revealServer,
+              }
+            }
+            onAction={addServer}
+            onActionError={showError}
+          >
+            {buttons[title]}
+          </GlassActionButton>
+        </div>
+      )}
     </dialog>
   )
 }
