@@ -314,12 +314,21 @@ class _DashboardState extends State<Dashboard> {
       final showChannels = constraints.maxWidth >= 740;
       final showMembers = constraints.maxWidth >= 1110 && _space != null;
       return Scaffold(
+        backgroundColor: Colors.white,
         drawer: showChannels
             ? null
-            : Drawer(width: 318, child: _navigation(inDrawer: true)),
+            : Drawer(
+                backgroundColor: Colors.white,
+                width: 318,
+                child: _navigation(inDrawer: true),
+              ),
         endDrawer: showMembers || _space == null
             ? null
-            : Drawer(width: 286, child: _peoplePane()),
+            : Drawer(
+                backgroundColor: Colors.white,
+                width: 286,
+                child: _peoplePane(),
+              ),
         body: SafeArea(
           child: Column(
             children: [
@@ -328,9 +337,16 @@ class _DashboardState extends State<Dashboard> {
                 child: Row(
                   children: [
                     if (showChannels)
-                      SizedBox(width: 306, child: _navigation()),
+                      SizedBox(width: 318, child: _navigation()),
                     Expanded(child: _center()),
-                    if (showMembers) SizedBox(width: 246, child: _peoplePane()),
+                    if (showMembers)
+                      SizedBox(
+                        width: 246,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12, bottom: 12),
+                          child: _peoplePane(),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -341,13 +357,16 @@ class _DashboardState extends State<Dashboard> {
     },
   );
 
+  Duration get _motion => MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 190);
+
+  static const _panelColor = Color(0xfff3f7f6);
+  static const _panelRadius = BorderRadius.all(Radius.circular(20));
+
   Widget _topBar(bool showChannels, bool showMembers) => Container(
-    height: 58,
-    padding: const EdgeInsets.symmetric(horizontal: 20),
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      border: Border(bottom: BorderSide(color: line)),
-    ),
+    height: 62,
+    padding: EdgeInsets.symmetric(horizontal: showChannels ? 20 : 6),
     child: Row(
       children: [
         if (!showChannels)
@@ -358,8 +377,12 @@ class _DashboardState extends State<Dashboard> {
               icon: const Icon(Icons.menu_rounded),
             ),
           ),
-        const Wordmark(),
-        const Spacer(),
+        const Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FittedBox(fit: BoxFit.scaleDown, child: Wordmark()),
+          ),
+        ),
         if (!showMembers && _space != null)
           Builder(
             builder: (context) => IconButton(
@@ -384,128 +407,122 @@ class _DashboardState extends State<Dashboard> {
     ),
   );
 
-  Widget _navigation({bool inDrawer = false}) => Container(
-    decoration: const BoxDecoration(
-      color: canvas,
-      border: Border(right: BorderSide(color: line)),
+  Widget _serverButton(Space space) {
+    final active = _space?.id == space.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AnimatedScale(
+        scale: active ? 1 : .92,
+        duration: _motion,
+        curve: Curves.easeOutCubic,
+        child: IconButton(
+          tooltip: space.name,
+          isSelected: active,
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            backgroundColor: active ? mint : Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+            fixedSize: const Size.square(50),
+            side: BorderSide(
+              color: active ? green : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          onPressed: () => _selectSpace(space),
+          icon: space.logo == null
+              ? Avatar(space.name, size: 38)
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(13),
+                  child: Image.memory(
+                    space.logo!,
+                    width: 38,
+                    height: 38,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navigation({bool inDrawer = false}) => Padding(
+    padding: EdgeInsets.only(
+      bottom: 12,
+      top: inDrawer ? 12 : 0,
+      right: inDrawer ? 8 : 0,
     ),
     child: Row(
       children: [
-        Container(
-          width: 67,
-          decoration: const BoxDecoration(
-            color: rail,
-            border: Border(right: BorderSide(color: line)),
-          ),
-          child: Column(
+        SizedBox(
+          width: 72,
+          child: ListView(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
             children: [
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 13,
-                  ),
-                  children: [
-                    for (final space in _spaces)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 9),
-                        child: IconButton(
-                          tooltip: space.name,
-                          isSelected: _space?.id == space.id,
-                          style: IconButton.styleFrom(
-                            backgroundColor: _space?.id == space.id
-                                ? mint
-                                : Colors.white,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            fixedSize: const Size.square(45),
-                            side: BorderSide(
-                              color: _space?.id == space.id ? green : line,
-                            ),
-                          ),
-                          onPressed: () => _selectSpace(space),
-                          icon: space.logo == null
-                              ? Avatar(space.name, size: 28)
-                              : ClipRRect(
-                                  borderRadius: BorderRadius.circular(9),
-                                  child: Image.memory(
-                                    space.logo!,
-                                    width: 30,
-                                    height: 30,
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    Builder(
-                      builder: (context) => IconButton(
-                        tooltip: 'Добавить сервер',
-                        style: IconButton.styleFrom(
-                          foregroundColor: green,
-                          backgroundColor: Colors.white,
-                          fixedSize: const Size.square(45),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(13),
-                            side: const BorderSide(color: line),
-                          ),
-                        ),
-                        onPressed: _working
-                            ? null
-                            : () => _addGroup(context, inDrawer: inDrawer),
-                        icon: const Icon(SpaceIcons.add, size: 23),
-                      ),
+              for (final space in _spaces) _serverButton(space),
+              Builder(
+                builder: (context) => IconButton(
+                  tooltip: 'Добавить сервер',
+                  style: IconButton.styleFrom(
+                    foregroundColor: green,
+                    backgroundColor: mint,
+                    fixedSize: const Size.square(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
                     ),
-                  ],
+                  ),
+                  onPressed: _working
+                      ? null
+                      : () => _addGroup(context, inDrawer: inDrawer),
+                  icon: const Icon(SpaceIcons.add, size: 23),
                 ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Avatar(widget.account.name, size: 34),
               ),
             ],
           ),
         ),
         Expanded(
-          child: Column(
-            children: [
-              _spaceHeading(),
-              const Divider(height: 1),
-              Expanded(
-                child: _loadingSpace && _channels.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
-                    : ListView(
-                        padding: const EdgeInsets.fromLTRB(10, 12, 10, 16),
-                        children: [
-                          if (_space != null) ...[
-                            _section('Текстовые каналы', 'text'),
-                            for (final channel in _channels.where(
-                              (channel) => !channel.isVoice,
-                            ))
-                              _channelTile(channel, inDrawer),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 9),
-                              child: Divider(height: 1),
-                            ),
-                            _section('Голосовые каналы', 'voice'),
-                            for (final channel in _channels.where(
-                              (channel) => channel.isVoice,
-                            ))
-                              _channelTile(channel, inDrawer),
+          child: Material(
+            key: const Key('channel-panel'),
+            color: _panelColor,
+            borderRadius: _panelRadius,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                _spaceHeading(),
+                Expanded(
+                  child: _loadingSpace && _channels.isEmpty
+                      ? const Center(child: CircularProgressIndicator())
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
+                          children: [
+                            if (_space != null) ...[
+                              _section('Текстовые каналы', 'text'),
+                              for (final channel in _channels.where(
+                                (channel) => !channel.isVoice,
+                              ))
+                                _channelTile(channel, inDrawer),
+                              const SizedBox(height: 16),
+                              _section('Голосовые каналы', 'voice'),
+                              for (final channel in _channels.where(
+                                (channel) => channel.isVoice,
+                              ))
+                                _channelTile(channel, inDrawer),
+                            ],
                           ],
-                        ],
-                      ),
-              ),
-              if (_voice.channel != null) _voiceControls(),
-              if (_voice.error case final error?)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: Text(
-                    error,
-                    style: const TextStyle(color: red, fontSize: 12),
-                  ),
+                        ),
                 ),
-            ],
+                if (_voice.channel != null) _voiceControls(),
+                if (_voice.error case final error?)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: Text(
+                      error,
+                      style: const TextStyle(color: red, fontSize: 12),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ],
@@ -513,11 +530,22 @@ class _DashboardState extends State<Dashboard> {
   );
 
   Widget _spaceHeading() => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 14, 6, 14),
+    padding: const EdgeInsets.fromLTRB(17, 10, 9, 10),
     child: Row(
       children: [
         if (_space != null) ...[
-          const Icon(Icons.park_rounded, color: green, size: 24),
+          if (_space!.logo case final logo?)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(9),
+              child: Image.memory(
+                logo,
+                width: 28,
+                height: 28,
+                fit: BoxFit.cover,
+              ),
+            )
+          else
+            const Icon(Icons.park_rounded, color: green, size: 24),
           const SizedBox(width: 8),
         ],
         Expanded(
@@ -543,18 +571,19 @@ class _DashboardState extends State<Dashboard> {
   );
 
   Widget _section(String name, String kind) => SizedBox(
-    height: 33,
+    height: 36,
     child: Row(
       children: [
         const SizedBox(width: 7),
         Expanded(
           child: Text(
-            name.toUpperCase(),
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: muted,
-              fontSize: 11,
-              letterSpacing: .55,
-              fontWeight: FontWeight.w800,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),
@@ -565,7 +594,7 @@ class _DashboardState extends State<Dashboard> {
                 : 'Добавить голосовой канал',
             onPressed: _working ? null : () => _createChannel(kind),
             padding: EdgeInsets.zero,
-            icon: const Icon(Icons.add, size: 17),
+            icon: const Icon(Icons.add_rounded, color: muted, size: 20),
           ),
       ],
     ),
@@ -576,15 +605,18 @@ class _DashboardState extends State<Dashboard> {
         ? _voice.channel?.id == channel.id
         : _feed?.channel.id == channel.id;
     return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(9),
+      key: ValueKey(channel.id),
+      animationDuration: _motion,
+      color: active ? const Color(0xffd9f1e8) : _panelColor,
+      borderRadius: BorderRadius.circular(13),
       child: ListTile(
         leading: Icon(
           channel.isVoice ? Icons.volume_up_outlined : Icons.tag_rounded,
           size: 20,
           color: active ? green : muted,
         ),
-        minTileHeight: 40,
+        minTileHeight: 44,
+        minLeadingWidth: 22,
         title: Row(
           children: [
             if (channel.isPrivate)
@@ -613,9 +645,9 @@ class _DashboardState extends State<Dashboard> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         horizontalTitleGap: 8,
         selected: active,
-        selectedTileColor: mint,
-        selectedColor: ink,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        selectedTileColor: Colors.transparent,
+        selectedColor: darkGreen,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
         trailing: active && channel.isVoice && _voice.connected
             ? Text(
                 '${_voice.participants.length}',
@@ -659,8 +691,8 @@ class _DashboardState extends State<Dashboard> {
                     ? 'Переподключение'
                     : 'Подключение…',
                 style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
                 ),
               ),
             ),
@@ -760,14 +792,17 @@ class _DashboardState extends State<Dashboard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            height: 54,
+            height: 60,
             padding: const EdgeInsets.symmetric(horizontal: 20),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: line)),
-            ),
             child: Row(
               children: [
-                const Icon(Icons.tag, color: muted, size: 21),
+                Icon(
+                  feed?.channel.isPrivate == true
+                      ? Icons.lock_outline_rounded
+                      : Icons.tag_rounded,
+                  color: green,
+                  size: 21,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -802,7 +837,20 @@ class _DashboardState extends State<Dashboard> {
                             style: TextStyle(color: muted),
                           ),
                   )
-                : _conversation(feed, space),
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey(feed.channel.id),
+                    duration: _motion,
+                    curve: Curves.easeOutCubic,
+                    tween: Tween(begin: 0, end: 1),
+                    builder: (_, t, child) => Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: Offset(0, 5 * (1 - t)),
+                        child: child,
+                      ),
+                    ),
+                    child: _conversation(feed, space),
+                  ),
           ),
           if (feed != null) _composer(feed),
         ],
@@ -811,9 +859,9 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Widget _banner(String title, String subtitle) => ClipRRect(
-    borderRadius: BorderRadius.circular(13),
+    borderRadius: _panelRadius,
     child: SizedBox(
-      height: 185,
+      height: (MediaQuery.sizeOf(context).height * .22).clamp(138.0, 185.0),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -851,6 +899,8 @@ class _DashboardState extends State<Dashboard> {
                 const SizedBox(height: 5),
                 Text(
                   subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Color(0xffe6f4ee),
                     fontSize: 13,
@@ -909,7 +959,7 @@ class _DashboardState extends State<Dashboard> {
       controller: _scroll,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
           sliver: SliverList.list(children: content),
         ),
         SliverPadding(
@@ -937,22 +987,23 @@ class _DashboardState extends State<Dashboard> {
     final label = DateUtils.isSameDay(date, DateTime.now())
         ? 'Сегодня'
         : '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
-    return Row(
-      children: [
-        const Expanded(child: Divider()),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Text(
-            label,
-            style: const TextStyle(
-              color: muted,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+        margin: const EdgeInsets.only(bottom: 6),
+        decoration: BoxDecoration(
+          color: _panelColor,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
           ),
         ),
-        const Expanded(child: Divider()),
-      ],
+      ),
     );
   }
 
@@ -1008,11 +1059,8 @@ class _DashboardState extends State<Dashboard> {
     );
   }
 
-  Widget _composer(ChatFeed feed) => Container(
-    decoration: const BoxDecoration(
-      border: Border(top: BorderSide(color: line)),
-    ),
-    padding: const EdgeInsets.fromLTRB(18, 11, 18, 12),
+  Widget _composer(ChatFeed feed) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
     child: Row(
       children: [
         Expanded(
@@ -1024,17 +1072,43 @@ class _DashboardState extends State<Dashboard> {
             maxLength: 2000,
             onSubmitted: (_) => _send(),
             decoration: InputDecoration(
+              fillColor: _panelColor,
+              hintStyle: const TextStyle(color: muted, fontSize: 15),
+              enabledBorder: const OutlineInputBorder(
+                borderRadius: _panelRadius,
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: const OutlineInputBorder(
+                borderRadius: _panelRadius,
+                borderSide: BorderSide(color: green, width: 1.4),
+              ),
               hintText: 'Написать в #${feed.channel.name}',
               counterText: '',
             ),
           ),
         ),
         const SizedBox(width: 9),
-        IconButton.filled(
-          key: const Key('send-message'),
-          onPressed: _sendingFeed == null ? _send : null,
-          tooltip: 'Отправить',
-          icon: const Icon(Icons.send_rounded, size: 19),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _draft,
+          builder: (_, value, _) {
+            final ready = value.text.trim().isNotEmpty && _sendingFeed == null;
+            return AnimatedScale(
+              duration: _motion,
+              scale: ready ? 1 : .92,
+              curve: Curves.easeOutCubic,
+              child: IconButton.filled(
+                key: const Key('send-message'),
+                style: IconButton.styleFrom(
+                  fixedSize: const Size.square(48),
+                  disabledBackgroundColor: mint,
+                  disabledForegroundColor: green,
+                ),
+                onPressed: ready ? _send : null,
+                tooltip: 'Отправить',
+                icon: const Icon(Icons.send_rounded, size: 21),
+              ),
+            );
+          },
         ),
       ],
     ),
@@ -1043,13 +1117,12 @@ class _DashboardState extends State<Dashboard> {
   Widget _peoplePane() {
     final visibleMembers = _members.values.toList()
       ..sort((a, b) => a.name.compareTo(b.name));
-    return Container(
-      decoration: const BoxDecoration(
-        color: canvas,
-        border: Border(left: BorderSide(color: line)),
-      ),
+    return Material(
+      color: _panelColor,
+      borderRadius: _panelRadius,
+      clipBehavior: Clip.antiAlias,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 11, 13, 18),
+        padding: const EdgeInsets.fromLTRB(16, 10, 10, 18),
         children: [
           Row(
             children: [
@@ -1066,7 +1139,7 @@ class _DashboardState extends State<Dashboard> {
               ),
             ],
           ),
-          const Divider(height: 13),
+          const SizedBox(height: 4),
           if (_voice.channel != null) ...[
             _peopleHeader('В голосовом канале'),
             for (final participant in _voice.participants)
@@ -1081,7 +1154,7 @@ class _DashboardState extends State<Dashboard> {
                     : 'Микрофон выключен',
                 voice: true,
               ),
-            const Divider(height: 18),
+            const SizedBox(height: 14),
           ],
           _peopleHeader('На сервере · ${visibleMembers.length}'),
           for (final member in visibleMembers)
@@ -1100,8 +1173,8 @@ class _DashboardState extends State<Dashboard> {
       text,
       style: const TextStyle(
         color: muted,
-        fontSize: 12,
-        fontWeight: FontWeight.w800,
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
       ),
     ),
   );
@@ -1110,7 +1183,7 @@ class _DashboardState extends State<Dashboard> {
     padding: const EdgeInsets.symmetric(vertical: 7),
     child: Row(
       children: [
-        Avatar(name, size: 34),
+        Avatar(name, size: 38),
         const SizedBox(width: 9),
         Expanded(
           child: Column(
@@ -1121,15 +1194,15 @@ class _DashboardState extends State<Dashboard> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
                 ),
               ),
               Text(
                 info,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: voice ? green : muted),
+                style: TextStyle(fontSize: 12, color: voice ? green : muted),
               ),
             ],
           ),
