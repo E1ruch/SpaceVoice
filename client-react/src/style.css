@@ -42,10 +42,6 @@ input:focus-visible,
   outline-offset: 1px;
   box-shadow: none !important;
 }
-.channelName:focus-within {
-  outline: 2px solid #0a84ff;
-  outline-offset: 2px;
-}
 .channelName input:focus-visible,
 .field input:focus-visible,
 textarea {
