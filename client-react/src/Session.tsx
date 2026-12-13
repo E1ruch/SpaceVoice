@@ -123,6 +123,7 @@ function Login() {
             </div>
           )}
           <form
+            className="standardForm"
             onSubmit={async (e) => {
               e.preventDefault()
               if (busy) return

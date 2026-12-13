@@ -42,6 +42,11 @@ input:focus-visible,
   outline-offset: 1px;
   box-shadow: none !important;
 }
+.channelName:focus-within {
+  outline: 2px solid #0a84ff;
+  outline-offset: 2px;
+}
+.channelName input:focus-visible,
 .field input:focus-visible,
 textarea {
   outline: none !important;
@@ -156,7 +161,7 @@ nav {
 }
 .rail [aria-current='true'],
 .composer button,
-form button {
+form:where(.standardForm) button {
   background: white;
   color: black;
 }
@@ -491,15 +496,15 @@ dialog::backdrop,
 .veil {
   background: #0009;
 }
-form input,
-form button {
+form:where(.standardForm) input,
+form:where(.standardForm) button {
   display: block;
   border-radius: 12px;
   padding: 10px;
   width: 100%;
   margin-top: 12px;
 }
-form input {
+form:where(.standardForm) input {
   background: #28282b;
 }
 .mobile,
@@ -650,14 +655,14 @@ form input {
 fieldset {
   min-width: 0;
 }
-form label:not([hidden]) {
+form:where(.standardForm) label:not([hidden]) {
   display: block;
   color: #ddd;
   font-size: 14px;
   margin-top: 16px;
 }
-form input,
-form select {
+form:where(.standardForm) input,
+form:where(.standardForm) select {
   min-width: 0;
   width: 100%;
   margin-top: 7px;
@@ -694,7 +699,7 @@ form .loginInput {
   flex: 1;
 }
 .primary,
-form button[type='submit'],
+form:where(.standardForm) button[type='submit'],
 .login form button.primary {
   display: flex;
   justify-content: center;
@@ -739,24 +744,6 @@ form button[type='submit'],
 dialog {
   max-height: 90dvh;
   overflow: auto;
-}
-form .check:not([hidden]) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-wrap: anywhere;
-}
-.check input {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  accent-color: white;
-  margin: 0;
-}
-.channelFields {
-  display: grid;
-  grid-template-columns: 78px 1fr;
-  gap: 10px;
 }
 .rail img {
   width: 46px;

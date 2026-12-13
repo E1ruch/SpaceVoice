@@ -1,29 +1,33 @@
 // Adapted from Liquid Glass's src/docs/demos/glass-tabs-basic.tsx (MIT).
 import { GlassTabs } from '@/components/liquid-glass'
 
-const options = [
+export const serverModes = [
   { value: 'create', label: 'Создание' },
   { value: 'join', label: 'По коду' },
 ] as const
 
-type Mode = (typeof options)[number]['value']
-
-export function GlassTabsBasic({
+export function GlassTabsBasic<Mode extends string>({
+  label,
+  options,
+  name,
   glass,
   value,
   disabled,
   onValueChange,
 }: {
+  label: string
+  name: string
+  options: readonly { value: Mode; label: string }[]
   glass: boolean
   value: Mode
   disabled: boolean
   onValueChange: (mode: Mode) => void
 }) {
-  const label = 'Способ добавления сервера'
   return (
     <fieldset disabled={disabled} className="serverModes">
       {glass ? (
         <GlassTabs
+          name={name}
           aria-label={label}
           size="lg"
           className="serverTabs"
@@ -38,7 +42,8 @@ export function GlassTabsBasic({
             <label key={option.value}>
               <input
                 type="radio"
-                name="serverMode"
+                value={option.value}
+                name={name}
                 className="sr-only"
                 checked={value === option.value}
                 onChange={() => onValueChange(option.value)}

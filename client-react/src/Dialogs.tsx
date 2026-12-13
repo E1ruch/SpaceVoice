@@ -10,7 +10,8 @@ import {
 } from './api'
 import { thumbnail } from './logo'
 import { GlassActionButton } from '@/components/liquid-glass'
-import { GlassTabsBasic } from './components/glass-tabs-basic'
+import { ChannelFields } from './ChannelFields'
+import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   Cancel01Icon,
@@ -59,8 +60,6 @@ export function Dialogs({
   const fileInput = useRef<HTMLInputElement>(null)
   const [logoError, setLogoError] = useState('')
   const [processing, setProcessing] = useState(false)
-  const [privateChannel, setPrivate] = useState(false)
-  const [all, setAll] = useState(false)
   const [result, setResult] = useState<{ code: string; expires_at: string }>()
   const [notice, setNotice] = useState('')
   const candidates = members.filter((m) => m.role === 'member')
@@ -113,7 +112,6 @@ export function Dialogs({
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
     [invite]: 'Создать код',
-    [create]: 'Создать',
     [rename]: 'Сохранить',
     [grant]: 'Выдать доступ',
     Профиль: 'Выйти',
@@ -129,14 +127,16 @@ export function Dialogs({
         setResult(await api(path + '/invites', {}))
         return
       case create: {
-        const name = [value('emoji'), value('name')].filter(Boolean).join(' ')
-        if (!value('name')) throw new ApiError('invalid_channel')
+        const name = value('name')
+        const privateChannel = data.has('private')
+        if (!name || [...name].length > 80)
+          throw new ApiError('invalid_channel')
         const channel = await api<Channel>(path + '/channels', {
           name,
           kind: value('kind'),
           private: privateChannel,
-          allow_members: privateChannel && all,
-          member_ids: privateChannel && !all ? data.getAll('member') : [],
+          allow_members: false,
+          member_ids: privateChannel ? data.getAll('member') : [],
         })
         saveChannel(channel, true)
         break
@@ -164,7 +164,7 @@ export function Dialogs({
     <dialog
       ref={modal}
       aria-labelledby="dialog-title"
-      className={title === add ? 'serverDialog' : undefined}
+      className={title === add || title === create ? 'serverDialog' : undefined}
       onCancel={(e) => {
         if (busy) e.preventDefault()
       }}
@@ -184,6 +184,9 @@ export function Dialogs({
       </div>
       {title === add && (
         <GlassTabsBasic
+          label="Способ добавления сервера"
+          name="serverMode"
+          options={serverModes}
           glass={glass}
           disabled={busy}
           value={join ? 'join' : 'create'}
@@ -194,6 +197,7 @@ export function Dialogs({
         />
       )}
       <form
+        className={title === create ? undefined : 'standardForm'}
         id={title === add ? 'add-server-form' : undefined}
         onSubmit={async (e) => {
           e.preventDefault()
@@ -364,55 +368,13 @@ export function Dialogs({
               <p>Создайте одноразовое приглашение на сервер «{space?.name}».</p>
             ))}
           {title === create && (
-            <>
-              <label>
-                Тип канала
-                <select name="kind" defaultValue={kind ?? 'text'}>
-                  <option value="text">Текстовый</option>
-                  <option value="voice">Голосовой</option>
-                </select>
-              </label>
-              <div className="channelFields">
-                <label>
-                  Эмодзи
-                  <input name="emoji" maxLength={12} placeholder="💬" />
-                </label>
-                <label>
-                  Название канала
-                  <input name="name" required maxLength={80} />
-                </label>
-              </div>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={privateChannel}
-                  onChange={(e) => setPrivate(e.target.checked)}
-                />
-                Приватный канал
-              </label>
-              {privateChannel && (
-                <>
-                  <p className="hint">
-                    Без выбора участников доступ будет только у владельца.
-                  </p>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={all}
-                      onChange={(e) => setAll(e.target.checked)}
-                    />
-                    Все с ролью «Участник»
-                  </label>
-                  {!all &&
-                    candidates.map((m) => (
-                      <label key={m.id} className="check">
-                        <input type="checkbox" name="member" value={m.id} />
-                        {m.display_name}
-                      </label>
-                    ))}
-                </>
-              )}
-            </>
+            <ChannelFields
+              glass={glass}
+              busy={busy}
+              initialKind={kind ?? 'text'}
+              members={candidates}
+              error={error}
+            />
           )}
           {title === rename && (
             <label>
@@ -440,8 +402,10 @@ export function Dialogs({
               </select>
             </label>
           )}
-          {!buttons[title] && <p>Эта функция пока недоступна.</p>}
-          {error && <p role="alert">{error}</p>}
+          {title !== create && !buttons[title] && (
+            <p>Эта функция пока недоступна.</p>
+          )}
+          {title !== create && error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
           {title !== add && buttons[title] && !result && !notice && (
             <button

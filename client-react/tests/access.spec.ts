@@ -72,10 +72,10 @@ test('Приглашение, приватный голосовой канал, 
   await page.keyboard.press('Escape')
   await page.locator('.server').click()
   await page.locator('.popup').getByText('Создать канал').click()
-  await page.getByLabel('Тип канала').selectOption('voice')
+  await page.getByRole('radio', { name: 'Голосовой' }).click()
   await page.getByLabel('Название канала').fill('Дуэт')
-  await page.getByLabel('Приватный канал').check()
-  await page.getByLabel('Алина Белова').check()
+  await page.getByRole('checkbox', { name: 'Приватный канал' }).click()
+  await page.getByRole('checkbox', { name: 'Алина Белова' }).click()
   await page.getByRole('button', { name: 'Создать', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Дуэт', exact: true }),
