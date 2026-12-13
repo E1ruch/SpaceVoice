@@ -1,8 +1,9 @@
-import { type Page } from '@playwright/test'
+import { type Page, type WebSocketRoute } from '@playwright/test'
 import { messages, people } from './data'
 export async function mockApi(
   page: Page,
   opts = { signedIn: true, empty: false, owner: true },
+  subscribe?: (socket: WebSocketRoute, id: string) => void,
 ) {
   const requests: {
     path: string
@@ -35,6 +36,17 @@ export async function mockApi(
     seq,
     created_at: '2026-12-13T' + time + ':00Z',
   }))
+  await page.routeWebSocket('**/v1/events', (socket) => {
+    socket.onMessage((raw) => {
+      const event = JSON.parse(String(raw))
+      if (event.type !== 'subscribe') return
+      if (subscribe) subscribe(socket, event.channel_id)
+      else
+        socket.send(
+          JSON.stringify({ type: 'subscribed', channel_id: event.channel_id }),
+        )
+    })
+  })
   await page.route('**/v1/**', async (route) => {
     const req = route.request()
     const path = req.url().split('/v1/')[1]
@@ -85,11 +97,19 @@ export async function mockApi(
           role: i === 4 ? 'owner' : 'member',
         })),
       )
+    if (path.includes('/messages?')) return send([])
     if (path.endsWith('/messages')) {
       if (method === 'GET')
         return send(path === 'channels/0/messages' ? history : [])
       return send(
-        { ...history[0], ...body, author_id: '4', id: '8', seq: 8 },
+        {
+          ...history[0],
+          ...body,
+          channel_id: path.split('/')[1],
+          author_id: '4',
+          id: '8',
+          seq: path === 'channels/0/messages' ? 7 : 1,
+        },
         201,
       )
     }

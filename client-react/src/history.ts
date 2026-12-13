@@ -1,0 +1,307 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { api, ApiError, explain, type Channel, type Message } from './api'
+
+const pageSize = 100
+export type History = {
+  messages: Message[]
+  through: number
+  earlier: boolean
+}
+
+export function initialHistory(messages: Message[]): History {
+  return {
+    messages,
+    through: messages.at(-1)?.seq ?? 0,
+    earlier: messages.length === pageSize && messages[0].seq > 1,
+  }
+}
+
+// A POST or a socket event may overtake the response for an earlier range.
+// Only advance the recovery cursor across consecutive sequence numbers.
+export function merge(
+  history: History,
+  channel: string,
+  incoming: Message[],
+  older = false,
+): History {
+  // The common case is a single append. Avoid sorting all loaded pages for it.
+  if (!older && incoming.length === 1) {
+    const item = incoming[0]
+    if (item.channel_id !== channel) return history
+    if (
+      item.seq === history.through + 1 &&
+      (history.messages.at(-1)?.seq ?? 0) === history.through
+    ) {
+      return {
+        ...history,
+        through: item.seq,
+        messages: [...history.messages, item],
+      }
+    }
+    if (
+      item.seq <= history.through &&
+      item.seq >= (history.messages[0]?.seq ?? 1)
+    )
+      return history
+  }
+  const bySeq = new Map(history.messages.map((m) => [m.seq, m]))
+  for (const message of incoming) {
+    if (message.channel_id === channel) bySeq.set(message.seq, message)
+  }
+  let through = history.through
+  while (bySeq.has(through + 1)) through++
+  const messages = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
+  const earlier = older
+    ? incoming.length === pageSize && messages[0]?.seq > 1
+    : history.earlier
+  return { messages, through, earlier }
+}
+
+type Status =
+  'connecting' | 'syncing' | 'live' | 'retrying' | 'offline' | 'denied'
+type EventData = {
+  type: string
+  channel_id?: string
+  message?: Message
+  error?: string
+}
+
+export function useHistory(
+  userId: string,
+  channel: Channel,
+  endSession: () => void,
+) {
+  const { id, space_id } = channel
+  const client = useQueryClient()
+  const key = useMemo(
+    () => [userId, space_id, id, 'messages'],
+    [userId, space_id, id],
+  )
+  const path = 'channels/' + id + '/messages'
+  const [status, setStatus] = useState<Status>('connecting')
+  const denied = status === 'denied'
+  const initial = useQuery({
+    enabled: !denied,
+    queryKey: key,
+    // A focus refetch of the latest page would discard previously loaded history.
+    staleTime: Infinity,
+    queryFn: async ({ signal }) =>
+      initialHistory(await api<Message[]>(path, undefined, 'GET', signal)),
+  })
+  const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState('')
+  const previous = useRef<AbortController | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  function receive(message: Message) {
+    client.setQueryData<History>(key, (old) => old && merge(old, id, [message]))
+  }
+  useEffect(() => {
+    if (!initial.isSuccess || denied) return
+    let stopped = false
+    let failures = 0
+    let retry: number | undefined
+    let deadline: number | undefined
+    let socket: WebSocket | undefined
+    let controller: AbortController | undefined
+    function disconnect() {
+      window.clearTimeout(retry)
+      window.clearTimeout(deadline)
+      controller?.abort()
+      if (socket) {
+        socket.onopen =
+          socket.onmessage =
+          socket.onclose =
+          socket.onerror =
+            null
+        socket.close()
+        socket = undefined
+      }
+    }
+    function reconnect() {
+      disconnect()
+      if (stopped) return
+      if (!navigator.onLine) {
+        setStatus('offline')
+        return
+      }
+      setStatus('retrying')
+      retry = window.setTimeout(connect, Math.min(15000, 500 * 2 ** failures++))
+    }
+    function connect() {
+      disconnect()
+      if (stopped) return
+      if (!navigator.onLine) {
+        setStatus('offline')
+        return
+      }
+      if (!failures) setStatus('connecting')
+      const url = new URL('/v1/events', window.location.href)
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+      const ws = new WebSocket(url)
+      socket = ws
+      controller = new AbortController()
+      const { signal } = controller
+      let subscribed = false
+      let syncing = false
+      const read = () => client.getQueryData<History>(key)
+      function deny() {
+        disconnect()
+        setStatus('denied')
+      }
+      async function sync() {
+        if (syncing || signal.aborted) return
+        syncing = true
+        setStatus('syncing')
+        try {
+          for (;;) {
+            const cursor = read()?.through ?? 0
+            const batch = await api<Message[]>(
+              path + '?after_seq=' + cursor,
+              undefined,
+              'GET',
+              AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            )
+            if (signal.aborted) return
+            if (batch.length)
+              client.setQueryData<History>(
+                key,
+                (old) => old && merge(old, id, batch),
+              )
+            const data = read()
+            if (!data) return
+            if (
+              batch.length < pageSize &&
+              (data.messages.at(-1)?.seq ?? 0) <= data.through
+            )
+              break
+            if (data.through <= cursor) {
+              reconnect()
+              return
+            }
+          }
+          failures = 0
+          setStatus('live')
+        } catch (error) {
+          if (signal.aborted) return
+          if (error instanceof ApiError && error.code === 'invalid_session')
+            endSession()
+          else if (
+            error instanceof ApiError &&
+            error.code === 'channel_not_found'
+          )
+            deny()
+          else reconnect()
+        } finally {
+          syncing = false
+        }
+      }
+      deadline = window.setTimeout(reconnect, 10000)
+      ws.onopen = () =>
+        ws.send(JSON.stringify({ type: 'subscribe', channel_id: id }))
+      ws.onclose = ws.onerror = reconnect
+      ws.onmessage = (e) => {
+        let event: EventData
+        try {
+          event = JSON.parse(e.data)
+        } catch {
+          reconnect()
+          return
+        }
+        if (event.type === 'error') {
+          deny()
+          return
+        }
+        if (event.channel_id !== id) return
+        if (event.type === 'subscribed' && !subscribed) {
+          subscribed = true
+          window.clearTimeout(deadline)
+          void sync()
+        } else if (
+          subscribed &&
+          event.type === 'message.created' &&
+          event.message?.channel_id === id
+        ) {
+          const message = event.message
+          client.setQueryData<History>(
+            key,
+            (old) => old && merge(old, id, [message]),
+          )
+          if (message.seq > (read()?.through ?? 0)) void sync()
+        }
+      }
+    }
+    connect()
+    window.addEventListener('online', connect)
+    window.addEventListener('offline', reconnect)
+    return () => {
+      stopped = true
+      window.removeEventListener('online', connect)
+      window.removeEventListener('offline', reconnect)
+      disconnect()
+    }
+  }, [
+    client,
+    key,
+    id,
+    path,
+    userId,
+    space_id,
+    initial.isSuccess,
+    endSession,
+    attempt,
+    denied,
+  ])
+
+  useEffect(() => {
+    if (!denied) return
+    previous.current?.abort()
+    client.removeQueries({ queryKey: key, exact: true })
+    void client.invalidateQueries({
+      queryKey: [userId, 'spaces/' + space_id + '/channels'],
+    })
+  }, [denied, client, key, userId, space_id])
+  useEffect(() => () => previous.current?.abort(), [])
+  async function earlier(anchor: () => void) {
+    const first = initial.data?.messages[0]
+    if (!first || previous.current) return
+    const request = new AbortController()
+    previous.current = request
+    setLoading(true)
+    setLoadError('')
+    try {
+      const batch = await api<Message[]>(
+        path + '?before_seq=' + first.seq,
+        undefined,
+        'GET',
+        request.signal,
+      )
+      if (request.signal.aborted) return
+      anchor()
+      client.setQueryData<History>(
+        key,
+        (old) => old && merge(old, id, batch, true),
+      )
+    } catch (error) {
+      if (request.signal.aborted) return
+      if (error instanceof ApiError && error.code === 'invalid_session')
+        endSession()
+      else if (error instanceof ApiError && error.code === 'channel_not_found')
+        setStatus('denied')
+      else setLoadError(explain(error))
+    } finally {
+      previous.current = null
+      setLoading(false)
+    }
+  }
+  return {
+    initial,
+    status,
+    loading,
+    loadError,
+    earlier,
+    receive,
+    path,
+    retry: () => setAttempt((n) => n + 1),
+  }
+}

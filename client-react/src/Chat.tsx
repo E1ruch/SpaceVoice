@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useHistory } from './history'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   api,
   ApiError,
@@ -30,7 +30,11 @@ export function filterMessages(items: Message[], query: string) {
   const needle = query.trim().toLocaleLowerCase('ru')
   return items.filter((m) => m.text.toLocaleLowerCase('ru').includes(needle))
 }
-export type Draft = { text: string; retry?: { id: string; text: string } }
+export type Draft = {
+  text: string
+  sending?: boolean
+  retry?: { id: string; text: string }
+}
 type Props = {
   user: User
   channel: Channel
@@ -52,59 +56,119 @@ export function Chat({
   endSession,
 }: Props) {
   const feed = useRef<HTMLOListElement>(null)
-  const client = useQueryClient()
-  const key = [user.id, channel.space_id, channel.id, 'messages']
-  const path = 'channels/' + channel.id + '/messages'
-  const history = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => api<Message[]>(path, undefined, 'GET', signal),
-  })
-  const items = filterMessages(history.data ?? [], query)
-  const [busy, setBusy] = useState(false)
+  const {
+    initial: history,
+    status,
+    loading,
+    loadError,
+    earlier,
+    receive,
+    path,
+    retry: retryConnection,
+  } = useHistory(user.id, channel, endSession)
+  const items = filterMessages(history.data?.messages ?? [], query)
+  const busy = draft.sending
+  const bottom = useRef(true)
+  const anchor = useRef<{ node: HTMLElement; top: number } | null>(null)
+  function rememberPosition() {
+    const list = feed.current
+    if (!list) return
+    const top = list.getBoundingClientRect().top
+    const node = Array.from(
+      list.querySelectorAll<HTMLElement>('.message'),
+    ).find((row) => row.getBoundingClientRect().bottom > top)
+    if (node) anchor.current = { node, top: node.getBoundingClientRect().top }
+  }
   const [error, setError] = useState('')
   const authors = new Map(members.map((m) => [m.id, m.display_name]))
   authors.set(user.id, user.display_name)
-  useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
-  }, [history.isSuccess])
+  useLayoutEffect(() => {
+    const list = feed.current
+    if (!list) return
+    const saved = anchor.current
+    anchor.current = null
+    if (saved?.node.isConnected) {
+      list.scrollTop += saved.node.getBoundingClientRect().top - saved.top
+    } else if (bottom.current && !query) {
+      list.scrollTop = list.scrollHeight
+    }
+  }, [history.data, query, status])
+  useLayoutEffect(() => {
+    if (feed.current && query) feed.current.scrollTop = 0
+  }, [query])
   async function send() {
     const text = draft.text.trim()
-    if (busy || !text) return
+    if (busy || !text || !history.isSuccess || status === 'denied') return
     const retry =
       draft.retry?.text === text
         ? draft.retry
         : { id: crypto.randomUUID(), text }
-    change({ ...draft, retry })
-    setBusy(true)
+    change({ ...draft, retry, sending: true })
     setError('')
     try {
       const saved = await api<Message>(path, {
         client_message_id: retry.id,
         text,
       })
-      await client.cancelQueries({ queryKey: key })
-      client.setQueryData<Message[]>(key, (old = []) =>
-        [...old.filter((m) => m.seq !== saved.seq), saved].sort(
-          (a, b) => a.seq - b.seq,
-        ),
-      )
+      bottom.current = true
+      receive(saved)
       change({ text: '' })
       if (feed.current) clearSearch()
       requestAnimationFrame(() => {
         if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
       })
     } catch (err) {
+      change({ ...draft, retry, sending: false })
       if (err instanceof ApiError && err.code === 'invalid_session')
         endSession()
       else setError(explain(err))
-    } finally {
-      setBusy(false)
     }
   }
+  if (status === 'denied') return <p role="alert">Канал недоступен.</p>
   return (
     <>
-      <ol ref={feed}>
-        {history.isPending && <li className="empty">Загрузка сообщений…</li>}
+      {history.isSuccess && status !== 'live' && (
+        <div role="status" className="connection">
+          {
+            {
+              connecting: 'Подключение…',
+              syncing: 'Загружаем пропущенные сообщения…',
+              offline: 'Нет сети',
+              retrying: 'Восстанавливаем соединение…',
+            }[status]
+          }
+          {status === 'retrying' && (
+            <button onClick={retryConnection}>Повторить сейчас</button>
+          )}
+        </div>
+      )}
+      <ol
+        ref={feed}
+        aria-label="Переписка"
+        onScroll={(e) => {
+          const list = e.currentTarget
+          bottom.current =
+            list.scrollHeight - list.clientHeight - list.scrollTop < 48
+        }}
+      >
+        {history.data?.earlier && (
+          <li className="older">
+            <button
+              disabled={loading}
+              onClick={() => earlier(rememberPosition)}
+            >
+              {loading ? 'Загрузка…' : 'Загрузить предыдущие сообщения'}
+            </button>
+            {loadError && <p role="alert">{loadError}</p>}
+          </li>
+        )}
+        {history.isPending && (
+          <li className="empty">
+            {history.isPaused
+              ? 'Нет сети. Ожидаем подключения…'
+              : 'Загрузка сообщений…'}
+          </li>
+        )}
         {history.error && (
           <li role="alert">
             {explain(history.error)}{' '}
@@ -116,7 +180,7 @@ export function Chat({
           const date = new Date(m.created_at)
           const author = authors.get(m.author_id) ?? 'Участник'
           return (
-            <li key={m.id}>
+            <li key={m.seq} data-seq={m.seq}>
               {(!i ||
                 new Date(items[i - 1].created_at).toDateString() !==
                   date.toDateString()) && (
@@ -155,6 +219,7 @@ export function Chat({
           placeholder={'Написать в #' + channel.name}
           aria-label="Сообщение"
           value={draft.text}
+          disabled={history.isPending}
           readOnly={busy}
           onChange={(e) => change({ ...draft, text: e.target.value })}
           onKeyDown={(e) => {
@@ -170,7 +235,7 @@ export function Chat({
         />
         <button
           aria-label="Отправить"
-          disabled={busy || !draft.text.trim() || history.isPending}
+          disabled={busy || !draft.text.trim() || !history.isSuccess}
           onClick={send}
         >
           <HugeiconsIcon icon={ArrowUp02Icon} size={20} />

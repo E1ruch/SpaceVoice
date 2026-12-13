@@ -5,6 +5,9 @@ import { filterMessages } from './Chat'
 import { checkSize } from './logo'
 import { list } from './api'
 import { vi } from 'vitest'
+import { Search } from './glass'
+import { initialHistory, merge } from './history'
+
 const messages = ['текст', 'Две команды'].map((text, seq) => ({
   text,
   seq,
@@ -37,7 +40,6 @@ test('Следующая страница начинается после пос
     vi.unstubAllGlobals()
   }
 })
-import { Search } from './glass'
 
 test('Поиск по тексту учитывает русский регистр и пробелы', () => {
   expect(filterMessages(messages, '  КОМАНДЫ ')).toEqual([messages[1]])
@@ -57,4 +59,15 @@ test('Очистка возвращает фокус в обычное поле'
   fireEvent.click(view.getByLabelText('Очистить поиск'))
   expect(query).toBe('')
   expect(document.activeElement).toBe(view.getByRole('textbox'))
+})
+
+test('Курсор не перескакивает через пропуски или чужие сообщения', () => {
+  const make = (seq: number) => ({ ...messages[0], id: String(seq), seq })
+  const initial = initialHistory([make(1)])
+  const gap = merge(initial, 'a', [make(4), { ...make(2), channel_id: 'b' }])
+  expect(gap.through).toBe(1)
+  const restored = merge(gap, 'a', [make(2), make(3), make(3)])
+  expect(restored.through).toBe(4)
+  expect(restored.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4])
+  expect(merge(restored, 'a', [make(4)])).toBe(restored)
 })
