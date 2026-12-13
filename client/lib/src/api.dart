@@ -24,6 +24,8 @@ class ApiException implements Exception {
     'already_member' => 'Вы уже на этом сервере.',
     'owner_required' => 'Это действие доступно владельцу сервера.',
     'invalid_channel_members' => 'Проверьте выбранных участников сервера.',
+    'channel_member_unavailable' =>
+      'У участника уже есть доступ или он недоступен.',
     'channel_exists' => 'Канал с таким названием уже есть.',
     'channel_not_found' => 'Канал недоступен.',
     'voice_unavailable' => 'Медиасервер пока недоступен.',
@@ -126,6 +128,20 @@ class SpaceVoiceApi {
       },
     ) as Json,
   );
+
+  Future<Channel> renameChannel(String id, String name) async =>
+      Channel.fromJson(
+        await _request('PATCH', '/v1/channels/$id', body: {'name': name})
+            as Json,
+      );
+
+  Future<void> addChannelMember(String id, String memberId) async {
+    await _request(
+      'POST',
+      '/v1/channels/$id/members',
+      body: {'member_id': memberId},
+    );
+  }
 
   Future<String> createInvite(String spaceId) async {
     final result =

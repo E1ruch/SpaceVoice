@@ -14,7 +14,7 @@ class ChatFeed extends ChangeNotifier {
   }
 
   final SpaceVoiceApi api;
-  final Channel channel;
+  Channel channel;
   final _messages = SplayTreeMap<int, Message>();
   WebSocketChannel? _socket;
   Timer? _retry;

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:spacevoice/src/api.dart';
@@ -63,6 +64,51 @@ Dashboard demoDashboard() => Dashboard(
 
 void main() {
   testWidgets(
+    'sections collapse independently and hover actions preserve selection',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(theme: spaceVoiceTheme(), home: demoDashboard()),
+      );
+      await tester.pumpAndSettle();
+      final text = find.text('Текстовые каналы');
+      final voice = find.text('Голосовые каналы');
+      await tester.tap(text);
+      await tester.pumpAndSettle();
+      expect(find.text('новости'), findsNothing);
+      expect(find.text('Голосовая'), findsOneWidget);
+      expect(find.text('Написать в #общий'), findsOneWidget);
+      await tester.tap(voice);
+      await tester.tap(text);
+      await tester.pumpAndSettle();
+      expect(find.text('Голосовая'), findsNothing);
+      final settings = find.byTooltip('Настройки канала');
+      expect(settings, findsNothing);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.text('новости')));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Пригласить на сервер'), findsOneWidget);
+      await tester.tap(settings);
+      await tester.pumpAndSettle();
+      expect(find.text('Сохранить'), findsOneWidget);
+      await tester.tap(find.text('Отмена'));
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      expect(find.text('Написать в #общий'), findsOneWidget);
+      expect(settings, findsNothing);
+      await tester.tap(voice);
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byKey(const ValueKey('p')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Добавить участника'));
+      await tester.pumpAndSettle();
+      expect(find.text('Выберите участника'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'dashboard switches channels and keeps navigation accessible at small widths',
     (tester) async {
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -71,6 +117,13 @@ void main() {
         MaterialApp(theme: spaceVoiceTheme(), home: demoDashboard()),
       );
       await tester.pumpAndSettle();
+      final addVoice = find.byTooltip('Добавить голосовой канал');
+      final ink = tester.widget<InkWell>(
+        find.descendant(of: addVoice, matching: find.byType(InkWell)),
+      );
+      for (final state in [WidgetState.hovered, WidgetState.pressed]) {
+        expect(ink.overlayColor!.resolve({state}), Colors.transparent);
+      }
       final panel = find.byKey(const Key('channel-panel'));
       expect(
         tester.widget<Material>(panel).borderRadius,

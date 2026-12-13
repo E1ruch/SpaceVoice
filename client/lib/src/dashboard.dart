@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'chat_feed.dart';
 import 'channel_dialog.dart';
+import 'channel_actions.dart';
 import 'design_system/icons.dart';
 import 'group_action_dialog.dart';
 import 'models.dart';
@@ -36,6 +37,7 @@ class _DashboardState extends State<Dashboard> {
   final _scroll = ScrollController();
   late final VoiceController _voice = VoiceController(widget.api);
   List<Space> _spaces = [];
+  final _collapsed = <(String, String)>{};
   List<Channel> _channels = [];
   Map<String, Member> _members = {};
   Space? _space;
@@ -146,7 +148,10 @@ class _DashboardState extends State<Dashboard> {
   }
 
   void _replaceFeed(Channel? channel) {
-    if (_feed?.channel.id == channel?.id) return;
+    if (_feed?.channel.id == channel?.id) {
+      if (channel != null) _feed!.channel = channel;
+      return;
+    }
     _feed?.dispose();
     _feed = channel == null
         ? null
@@ -261,6 +266,7 @@ class _DashboardState extends State<Dashboard> {
       ),
     );
     if (!mounted || channel == null || _space?.id != space.id) return;
+    _collapsed.remove((space.id, channel.kind));
     await _selectSpace(space);
     if (mounted && _space?.id == space.id && !channel.isVoice) {
       setState(() => _replaceFeed(channel));
@@ -471,7 +477,7 @@ class _DashboardState extends State<Dashboard> {
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                     ),
-                  ),
+                  ).copyWith(overlayColor: actionOverlay),
                   onPressed: _working
                       ? null
                       : () => _addGroup(context, inDrawer: inDrawer),
@@ -497,17 +503,20 @@ class _DashboardState extends State<Dashboard> {
                           padding: const EdgeInsets.fromLTRB(10, 0, 10, 16),
                           children: [
                             if (_space != null) ...[
-                              _section('Текстовые каналы', 'text'),
-                              for (final channel in _channels.where(
-                                (channel) => !channel.isVoice,
-                              ))
-                                _channelTile(channel, inDrawer),
-                              const SizedBox(height: 16),
-                              _section('Голосовые каналы', 'voice'),
-                              for (final channel in _channels.where(
-                                (channel) => channel.isVoice,
-                              ))
-                                _channelTile(channel, inDrawer),
+                              for (final kind in ['text', 'voice']) ...[
+                                if (kind == 'voice') const SizedBox(height: 16),
+                                _section(
+                                  kind == 'text'
+                                      ? 'Текстовые каналы'
+                                      : 'Голосовые каналы',
+                                  kind,
+                                ),
+                                if (!_collapsed.contains((_space!.id, kind)))
+                                  for (final channel in _channels.where(
+                                    (c) => c.kind == kind,
+                                  ))
+                                    _channelTile(channel, inDrawer),
+                              ],
                             ],
                           ],
                         ),
@@ -570,100 +579,168 @@ class _DashboardState extends State<Dashboard> {
     ),
   );
 
-  Widget _section(String name, String kind) => SizedBox(
-    height: 36,
-    child: Row(
-      children: [
-        const SizedBox(width: 7),
-        Expanded(
-          child: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: muted,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
+  Widget _section(String name, String kind) {
+    final key = (_space!.id, kind);
+    final collapsed = _collapsed.contains(key);
+    return SizedBox(
+      height: 36,
+      child: Row(
+        children: [
+          const SizedBox(width: 7),
+          Expanded(
+            child: Semantics(
+              expanded: !collapsed,
+              button: true,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: () => setState(() {
+                  if (!_collapsed.remove(key)) _collapsed.add(key);
+                }),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: muted,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: collapsed ? -.25 : 0,
+                      duration: _motion,
+                      curve: Curves.easeOutCubic,
+                      child: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: muted,
+                        size: 18,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-        if (_space?.role == 'owner')
-          IconButton(
-            tooltip: kind == 'text'
-                ? 'Добавить текстовый канал'
-                : 'Добавить голосовой канал',
-            onPressed: _working ? null : () => _createChannel(kind),
-            padding: EdgeInsets.zero,
-            icon: const Icon(Icons.add_rounded, color: muted, size: 20),
-          ),
-      ],
-    ),
-  );
+          if (_space?.role == 'owner')
+            IconButton(
+              tooltip: kind == 'text'
+                  ? 'Добавить текстовый канал'
+                  : 'Добавить голосовой канал',
+              onPressed: _working ? null : () => _createChannel(kind),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.add_rounded, color: muted, size: 20),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _channelAction(Channel channel, bool add) async {
+    if (add && !channel.isPrivate) return _invite();
+    final updated = await showDialog<Channel>(
+      context: context,
+      builder: (_) => ChannelActionDialog(
+        channel: channel,
+        api: widget.api,
+        members: add
+            ? _members.values.where((m) => m.role != 'owner').toList()
+            : null,
+      ),
+    );
+    if (!mounted || updated == null || _space?.id != channel.spaceId) return;
+    if (add) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Доступ к каналу открыт')));
+    } else {
+      if (_voice.channel?.id == updated.id) _voice.channel = updated;
+      await _selectSpace(_space!);
+    }
+  }
 
   Widget _channelTile(Channel channel, bool inDrawer) {
     final active = channel.isVoice
         ? _voice.channel?.id == channel.id
         : _feed?.channel.id == channel.id;
-    return Material(
+    return ChannelActions(
       key: ValueKey(channel.id),
-      animationDuration: _motion,
-      color: active ? const Color(0xffd9f1e8) : _panelColor,
-      borderRadius: BorderRadius.circular(13),
-      child: ListTile(
-        leading: Icon(
-          channel.isVoice ? Icons.volume_up_outlined : Icons.tag_rounded,
-          size: 20,
-          color: active ? green : muted,
-        ),
-        minTileHeight: 44,
-        minLeadingWidth: 22,
-        title: Row(
-          children: [
-            if (channel.isPrivate)
-              const Padding(
-                padding: EdgeInsets.only(right: 4),
-                child: Icon(
-                  Icons.lock_outline_rounded,
-                  size: 14,
-                  color: muted,
-                  semanticLabel: 'Приватный канал',
+      enabled: _space?.role == 'owner',
+      onAdd: () => _channelAction(channel, true),
+      onSettings: () => _channelAction(channel, false),
+      private: channel.isPrivate,
+      builder: (actions, showActions) => Material(
+        animationDuration: _motion,
+        color: active ? const Color(0xffd9f1e8) : _panelColor,
+        borderRadius: BorderRadius.circular(13),
+        child: ListTile(
+          leading: Icon(
+            channel.isVoice ? Icons.volume_up_outlined : Icons.tag_rounded,
+            size: 20,
+            color: active ? green : muted,
+          ),
+          minTileHeight: 44,
+          minLeadingWidth: 22,
+          title: Row(
+            children: [
+              if (channel.isPrivate)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: Icon(
+                    Icons.lock_outline_rounded,
+                    size: 14,
+                    color: muted,
+                    semanticLabel: 'Приватный канал',
+                  ),
+                ),
+              Flexible(
+                child: Text(
+                  channel.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
               ),
-            Flexible(
-              child: Text(
-                channel.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                  fontSize: 14,
+            ],
+          ),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          horizontalTitleGap: 8,
+          selected: active,
+          selectedTileColor: Colors.transparent,
+          selectedColor: darkGreen,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(13),
+          ),
+          onLongPress: showActions,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (active && channel.isVoice && _voice.connected)
+                Text(
+                  '${_voice.participants.length}',
+                  style: const TextStyle(color: green, fontSize: 12),
                 ),
-              ),
-            ),
-          ],
+              actions,
+            ],
+          ),
+          onTap: channel.isVoice && _voice.connecting
+              ? null
+              : () {
+                  if (channel.isVoice) {
+                    unawaited(_voice.join(channel));
+                  } else {
+                    setState(() => _replaceFeed(channel));
+                  }
+                  if (inDrawer) Navigator.of(context).pop();
+                },
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-        horizontalTitleGap: 8,
-        selected: active,
-        selectedTileColor: Colors.transparent,
-        selectedColor: darkGreen,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        trailing: active && channel.isVoice && _voice.connected
-            ? Text(
-                '${_voice.participants.length}',
-                style: const TextStyle(color: green, fontSize: 12),
-              )
-            : null,
-        onTap: channel.isVoice && _voice.connecting
-            ? null
-            : () {
-                if (channel.isVoice) {
-                  unawaited(_voice.join(channel));
-                } else {
-                  setState(() => _replaceFeed(channel));
-                }
-                if (inDrawer) Navigator.of(context).pop();
-              },
       ),
     );
   }

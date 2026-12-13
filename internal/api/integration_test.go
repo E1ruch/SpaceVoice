@@ -224,6 +224,19 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if len(channels) != 4 {
 		t.Fatalf("wrong visible channel count: %+v", channels)
 	}
+	editURL := first + "/v1/channels/" + secret.ID
+	rename := map[string]string{"name": "Закрытая группа"}
+	callJSON(t, native, editURL, http.MethodPatch, rename, nativeHeaders, 404, nil)
+	var renamed channel
+	callJSON(t, browser, editURL, http.MethodPatch, rename, browserHeaders, 200, &renamed)
+	if renamed.Name != rename["name"] || !renamed.Private || renamed.ID != secret.ID {
+		t.Fatalf("unexpected renamed channel: %+v", renamed)
+	}
+	grant := map[string]string{"member_id": member.User.ID}
+	callJSON(t, native, editURL+"/members", http.MethodPost, grant, nativeHeaders, 409, nil)
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
+	callJSON(t, browser, editURL+"/members", http.MethodPost, grant, browserHeaders, 204, nil)
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
 	sendEvent(t, ctx, conn, subscribe)
 	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
 		t.Fatalf("subscription after joining: %+v", got)

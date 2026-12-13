@@ -12,7 +12,17 @@ const red = Color(0xffb33e42);
 
 const forestImage = 'assets/forest-banner.jpg';
 
+// Keep keyboard focus visible without painting a background on pointer actions.
+final actionOverlay = WidgetStateProperty.resolveWith<Color?>((states) {
+  if (states.contains(WidgetState.hovered) ||
+      states.contains(WidgetState.pressed)) {
+    return Colors.transparent;
+  }
+  return null;
+});
+
 ThemeData spaceVoiceTheme() {
+  final actionStyle = ButtonStyle(overlayColor: actionOverlay);
   const scheme = ColorScheme.light(
     primary: green,
     onPrimary: Colors.white,
@@ -26,6 +36,12 @@ ThemeData spaceVoiceTheme() {
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: canvas,
+    hoverColor: Colors.transparent,
+    highlightColor: Colors.transparent,
+    splashFactory: NoSplash.splashFactory,
+    iconButtonTheme: IconButtonThemeData(style: actionStyle),
+    textButtonTheme: TextButtonThemeData(style: actionStyle),
+    outlinedButtonTheme: OutlinedButtonThemeData(style: actionStyle),
     dividerColor: line,
     dividerTheme: const DividerThemeData(color: line, thickness: 1),
     visualDensity: VisualDensity.standard,
@@ -44,10 +60,14 @@ ThemeData spaceVoiceTheme() {
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        minimumSize: const Size(0, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+      style: actionStyle.merge(
+        FilledButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+        ),
       ),
     ),
   );

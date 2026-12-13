@@ -351,3 +351,69 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current se
 	}
 	reply(w, http.StatusOK, map[string]string{"space_id": id})
 }
+
+func (s *Server) renameChannel(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	if !validText(name, 80) {
+		fail(w, http.StatusBadRequest, "invalid_channel")
+		return
+	}
+	var result channel
+	err := s.db.QueryRow(r.Context(), `
+		UPDATE server_channels c SET name=$3 FROM space_members m
+		WHERE c.id=$1 AND c.space_id=m.space_id AND m.user_id=$2 AND m.role='owner'
+		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private`, id, current.User.ID, name).
+		Scan(&result.ID, &result.SpaceID, &result.Name, &result.Kind, &result.Private)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		fail(w, http.StatusNotFound, "channel_not_found")
+	case conflict(err):
+		fail(w, http.StatusConflict, "channel_exists")
+	case err != nil:
+		s.databaseError(w, r, err)
+	default:
+		reply(w, http.StatusOK, result)
+	}
+}
+
+func (s *Server) addChannelMember(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var input struct {
+		MemberID string `json:"member_id"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !validUUID(input.MemberID) {
+		fail(w, http.StatusBadRequest, "invalid_channel_members")
+		return
+	}
+	tag, err := s.db.Exec(r.Context(), `
+		INSERT INTO channel_members (channel_id,user_id)
+		SELECT c.id, target.user_id FROM server_channels c
+		JOIN space_members m ON m.space_id=c.space_id AND m.user_id=$2 AND m.role='owner'
+		JOIN space_members target ON target.space_id=c.space_id AND target.user_id=$3 AND target.role='member'
+		WHERE c.id=$1 AND c.is_private AND NOT c.allow_members
+		ON CONFLICT DO NOTHING`, id, current.User.ID, input.MemberID)
+	switch {
+	case err != nil:
+		s.databaseError(w, r, err)
+	case tag.RowsAffected() == 0:
+		fail(w, http.StatusConflict, "channel_member_unavailable")
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

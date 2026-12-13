@@ -574,7 +574,7 @@ class _ChannelDialogState extends State<ChannelDialog> {
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(15),
                           ),
-                        ),
+                        ).copyWith(overlayColor: actionOverlay),
                         onPressed: busy ? null : () => Navigator.pop(context),
                         child: const Text(
                           'Отмена',
