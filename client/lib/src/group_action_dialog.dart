@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'server_logo.dart';
+import 'space_dialog.dart';
 import 'style.dart';
 
 enum GroupAction { menu, create, join }
@@ -20,34 +21,10 @@ Future<String?> showGroupActionDialog(
   required ServerSubmit submit,
   GroupAction initial = GroupAction.menu,
 }) {
-  final reduceMotion = MediaQuery.disableAnimationsOf(context);
-  return showGeneralDialog<String>(
-    context: context,
-    barrierDismissible: false,
+  return showSpaceDialog<String>(
+    context,
     barrierLabel: 'Закрыть окно добавления сервера',
-    barrierColor: ink.withValues(alpha: .32),
-    transitionDuration: reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 220),
-    pageBuilder: (context, _, _) => SafeArea(
-      child: _GroupActionDialog(initial: initial, submit: submit),
-    ),
-    transitionBuilder: (context, animation, _, child) {
-      if (reduceMotion) return child;
-      final progress = animation.drive(CurveTween(curve: Curves.easeOutCubic));
-      return FadeTransition(
-        opacity: progress,
-        child: SlideTransition(
-          position: progress.drive(
-            Tween<Offset>(begin: const Offset(0, .018), end: Offset.zero),
-          ),
-          child: ScaleTransition(
-            scale: progress.drive(Tween<double>(begin: .97, end: 1)),
-            child: child,
-          ),
-        ),
-      );
-    },
+    builder: (_) => _GroupActionDialog(initial: initial, submit: submit),
   );
 }
 

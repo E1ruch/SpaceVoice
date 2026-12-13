@@ -6,9 +6,11 @@ import 'package:uuid/uuid.dart';
 
 import 'api.dart';
 import 'chat_feed.dart';
+import 'channel_dialog.dart';
 import 'design_system/icons.dart';
 import 'group_action_dialog.dart';
 import 'models.dart';
+import 'space_dialog.dart';
 import 'style.dart';
 import 'voice.dart';
 
@@ -167,21 +169,6 @@ class _DashboardState extends State<Dashboard> {
       );
   }
 
-  Future<String?> _ask({
-    required String title,
-    required String label,
-    required String action,
-    int maxLength = 80,
-  }) => showDialog<String>(
-    context: context,
-    builder: (_) => _TextDialog(
-      title: title,
-      label: label,
-      action: action,
-      maxLength: maxLength,
-    ),
-  );
-
   Future<void> _action(Future<void> Function() run) async {
     if (_working) return;
     setState(() => _working = true);
@@ -257,21 +244,27 @@ class _DashboardState extends State<Dashboard> {
 
   Future<void> _createChannel(String kind) async {
     final space = _space;
-    if (space == null) return;
-    final name = await _ask(
-      title: kind == 'text' ? 'Новый текстовый канал' : 'Новый голосовой канал',
-      label: 'Название канала',
-      action: 'Создать',
+    if (space == null || space.role != 'owner') return;
+    final channel = await showSpaceDialog<Channel>(
+      context,
+      barrierLabel: 'Закрыть окно создания канала',
+      builder: (_) => ChannelDialog(
+        initialKind: kind,
+        members: _members.values.where((m) => m.role != 'owner').toList(),
+        create: (name, type, private, ids) => widget.api.createChannel(
+          space.id,
+          name,
+          type,
+          isPrivate: private,
+          memberIds: ids,
+        ),
+      ),
     );
-    if (!mounted || name == null) return;
-    await _action(() async {
-      final channel = await widget.api.createChannel(space.id, name, kind);
-      if (!mounted || _space?.id != space.id) return;
-      await _selectSpace(space);
-      if (mounted && _space?.id == space.id && !channel.isVoice) {
-        setState(() => _replaceFeed(channel));
-      }
-    });
+    if (!mounted || channel == null || _space?.id != space.id) return;
+    await _selectSpace(space);
+    if (mounted && _space?.id == space.id && !channel.isVoice) {
+      setState(() => _replaceFeed(channel));
+    }
   }
 
   Future<void> _reloadMembers() async {
@@ -592,14 +585,30 @@ class _DashboardState extends State<Dashboard> {
           color: active ? green : muted,
         ),
         minTileHeight: 40,
-        title: Text(
-          channel.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-            fontSize: 14,
-          ),
+        title: Row(
+          children: [
+            if (channel.isPrivate)
+              const Padding(
+                padding: EdgeInsets.only(right: 4),
+                child: Icon(
+                  Icons.lock_outline_rounded,
+                  size: 14,
+                  color: muted,
+                  semanticLabel: 'Приватный канал',
+                ),
+              ),
+            Flexible(
+              child: Text(
+                channel.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
         ),
         contentPadding: const EdgeInsets.symmetric(horizontal: 10),
         horizontalTitleGap: 8,
@@ -1136,61 +1145,6 @@ class _DashboardState extends State<Dashboard> {
     _draft.dispose();
     _draftFocus.dispose();
     _scroll.dispose();
-    super.dispose();
-  }
-}
-
-class _TextDialog extends StatefulWidget {
-  const _TextDialog({
-    required this.title,
-    required this.label,
-    required this.action,
-    required this.maxLength,
-  });
-
-  final String title;
-  final String label;
-  final String action;
-  final int maxLength;
-
-  @override
-  State<_TextDialog> createState() => _TextDialogState();
-}
-
-class _TextDialogState extends State<_TextDialog> {
-  final _text = TextEditingController();
-
-  void _submit() {
-    final value = _text.text.trim();
-    if (value.isNotEmpty) Navigator.pop(context, value);
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SizedBox(
-      width: 345,
-      child: TextField(
-        key: const Key('dialog-input'),
-        controller: _text,
-        decoration: InputDecoration(labelText: widget.label, counterText: ''),
-        autofocus: true,
-        maxLength: widget.maxLength,
-        onSubmitted: (_) => _submit(),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Отмена'),
-      ),
-      FilledButton(onPressed: _submit, child: Text(widget.action)),
-    ],
-  );
-
-  @override
-  void dispose() {
-    _text.dispose();
     super.dispose();
   }
 }

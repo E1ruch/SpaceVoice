@@ -24,6 +24,7 @@ type channel struct {
 	SpaceID string `json:"space_id"`
 	Name    string `json:"name"`
 	Kind    string `json:"kind"`
+	Private bool   `json:"private"`
 }
 
 type member struct {
@@ -59,11 +60,16 @@ func (s *Server) spaceRole(ctx context.Context, id, userID string) (string, erro
 	return role, err
 }
 
+// All channel reads and writes must also join the caller's space membership.
+const channelAccess = `(NOT c.is_private OR m.role='owner'
+ OR (c.allow_members AND m.role='member')
+ OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id=c.id AND cm.user_id=m.user_id))`
+
 func (s *Server) canAccessChannel(ctx context.Context, id, userID, kind string) error {
 	var found string
 	return s.db.QueryRow(ctx, `
-		SELECT c.id FROM channels c JOIN space_members m ON m.space_id=c.space_id
-		WHERE c.id=$1 AND m.user_id=$2 AND c.kind=$3`, id, userID, kind).Scan(&found)
+		SELECT c.id FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND c.kind=$3 AND `+channelAccess, id, userID, kind).Scan(&found)
 }
 
 func (s *Server) requireSpace(w http.ResponseWriter, r *http.Request, id, userID string, owner bool) bool {
@@ -151,7 +157,7 @@ func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current ses
 			INSERT INTO space_members (space_id, user_id, role)
 			SELECT id, $2, 'owner' FROM created
 		), defaults AS (
-			INSERT INTO channels (space_id, kind, name)
+			INSERT INTO server_channels (space_id, kind, name)
 			SELECT id, 'text', 'общий' FROM created
 			UNION ALL SELECT id, 'voice', 'Голосовая' FROM created
 		)
@@ -173,8 +179,10 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT id, space_id, name, kind FROM channels WHERE space_id=$1 AND ($2::uuid IS NULL OR id>$2)
-		ORDER BY id LIMIT 100`, id, after)
+		SELECT c.id, c.space_id, c.name, c.kind, c.is_private
+        FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+        WHERE c.space_id=$1 AND ($2::uuid IS NULL OR c.id>$2) AND m.user_id=$3 AND `+channelAccess+`
+        ORDER BY c.id LIMIT 100`, id, after, current.User.ID)
 	if err != nil {
 		s.databaseError(w, r, err)
 		return
@@ -217,19 +225,52 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current s
 	if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
 		return
 	}
-	var result channel
-	if !readJSON(w, r, &result) {
+	var input struct {
+		Name         string   `json:"name"`
+		Kind         string   `json:"kind"`
+		Private      bool     `json:"private"`
+		MemberIDs    []string `json:"member_ids"`
+		AllowMembers bool     `json:"allow_members"`
+	}
+	if !readJSON(w, r, &input) {
 		return
 	}
-	result.Name = strings.TrimSpace(result.Name)
+	result := channel{SpaceID: id, Name: strings.TrimSpace(input.Name), Kind: input.Kind, Private: input.Private}
 	if !validText(result.Name, 80) || (result.Kind != "text" && result.Kind != "voice") ||
-		result.ID != "" || result.SpaceID != "" {
+		(!input.Private && (len(input.MemberIDs) > 0 || input.AllowMembers)) || (input.AllowMembers && len(input.MemberIDs) > 0) {
 		fail(w, http.StatusBadRequest, "invalid_channel")
 		return
 	}
-	result.SpaceID = id
-	err := s.db.QueryRow(r.Context(), "INSERT INTO channels (space_id, name, kind) VALUES ($1, $2, $3) RETURNING id",
-		id, result.Name, result.Kind).Scan(&result.ID)
+	for _, memberID := range input.MemberIDs {
+		if !validUUID(memberID) {
+			fail(w, http.StatusBadRequest, "invalid_channel_members")
+			return
+		}
+	}
+	ctx := r.Context()
+	tx, err := begin(ctx, s.db)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	defer rollback(tx)
+	err = tx.QueryRow(ctx, `
+        INSERT INTO server_channels (space_id,name,kind,is_private,allow_members)
+        VALUES ($1,$2,$3,$4,$5) RETURNING id`, id, result.Name, result.Kind, input.Private, input.AllowMembers).Scan(&result.ID)
+	if err == nil && len(input.MemberIDs) > 0 {
+		tag, insertErr := tx.Exec(ctx, `
+        INSERT INTO channel_members (channel_id,user_id)
+        SELECT $1,user_id FROM space_members WHERE space_id=$2 AND user_id=ANY($3::uuid[])`,
+			result.ID, id, input.MemberIDs)
+		err = insertErr
+		if err == nil && tag.RowsAffected() != int64(len(input.MemberIDs)) {
+			fail(w, http.StatusBadRequest, "invalid_channel_members")
+			return
+		}
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
 	if conflict(err) {
 		fail(w, http.StatusConflict, "channel_exists")
 		return

@@ -34,18 +34,26 @@ class Space {
 }
 
 class Channel {
-  const Channel(this.id, this.spaceId, this.name, this.kind);
+  const Channel(
+    this.id,
+    this.spaceId,
+    this.name,
+    this.kind, {
+    this.isPrivate = false,
+  });
   Channel.fromJson(Json json)
     : this(
         json['id'] as String,
         json['space_id'] as String,
         json['name'] as String,
         json['kind'] as String,
+        isPrivate: json['private'] as bool? ?? false,
       );
 
   final String id;
   final String spaceId;
   final String name;
+  final bool isPrivate;
   final String kind;
   bool get isVoice => kind == 'voice';
 }

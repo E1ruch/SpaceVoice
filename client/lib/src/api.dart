@@ -23,6 +23,7 @@ class ApiException implements Exception {
     'invite_not_found' => 'Приглашение истекло или уже использовано.',
     'already_member' => 'Вы уже на этом сервере.',
     'owner_required' => 'Это действие доступно владельцу сервера.',
+    'invalid_channel_members' => 'Проверьте выбранных участников сервера.',
     'channel_exists' => 'Канал с таким названием уже есть.',
     'channel_not_found' => 'Канал недоступен.',
     'voice_unavailable' => 'Медиасервер пока недоступен.',
@@ -110,12 +111,19 @@ class SpaceVoiceApi {
   Future<Channel> createChannel(
     String spaceId,
     String name,
-    String kind,
-  ) async => Channel.fromJson(
+    String kind, {
+    bool isPrivate = false,
+    List<String> memberIds = const [],
+  }) async => Channel.fromJson(
     await _request(
       'POST',
       '/v1/spaces/$spaceId/channels',
-      body: {'name': name, 'kind': kind},
+      body: {
+        'name': name,
+        'kind': kind,
+        if (isPrivate) 'private': true,
+        if (isPrivate && memberIds.isNotEmpty) 'member_ids': memberIds,
+      },
     ) as Json,
   );
 

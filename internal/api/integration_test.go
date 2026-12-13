@@ -174,6 +174,56 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if len(people) != 2 || people[0]["email"] != "" || people[1]["email"] != "" {
 		t.Fatalf("unexpected member response: %+v", people)
 	}
+	// The caller belongs to the space, but not necessarily to the channel.
+	channelURL := spaceURL + "/channels"
+	hidden := map[string]any{"name": "Скрытый", "kind": "text", "private": true}
+	callJSON(t, native, channelURL, http.MethodPost, hidden, nativeHeaders, 403, nil)
+	var secret channel
+	callJSON(t, browser, channelURL, http.MethodPost, hidden, browserHeaders, 201, &secret)
+	if !secret.Private {
+		t.Fatal("private channel lost its flag")
+	}
+	var oldVisible bool
+	if err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM channels WHERE id=$1)", secret.ID).Scan(&oldVisible); err != nil || oldVisible {
+		t.Fatal("private channel exposed to legacy replicas", err)
+	}
+	secretURL := second + "/v1/channels/" + secret.ID + "/messages"
+	msg := map[string]string{"text": "секрет", "client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9"}
+	callJSON(t, browser, secretURL, http.MethodPost, msg, browserHeaders, 201, nil)
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
+	callJSON(t, native, secretURL, http.MethodPost, msg, nativeHeaders, 404, nil)
+	sendEvent(t, ctx, conn, event{Type: "subscribe", ChannelID: secret.ID})
+	if got := takeEvent(t, ctx, conn); got.Error != "channel_not_found" {
+		t.Fatalf("private subscription: %+v", got)
+	}
+	hidden["kind"] = "voice"
+	var voicePrivate channel
+	callJSON(t, browser, channelURL, http.MethodPost, hidden, browserHeaders, 201, &voicePrivate)
+	callJSON(t, native, second+"/v1/channels/"+voicePrivate.ID+"/voice-token", http.MethodPost, nil, nativeHeaders, 404, nil)
+	callJSON(t, native, channelURL, http.MethodGet, nil, nativeHeaders, 200, &channels)
+	if len(channels) != 2 {
+		t.Fatalf("private channels leaked: %+v", channels)
+	}
+	selected := map[string]any{"name": "🎮 Команда", "kind": "text", "private": true, "member_ids": []string{"00000000-0000-4000-8000-000000000000"}}
+	callJSON(t, browser, channelURL, http.MethodPost, selected, browserHeaders, 400, nil)
+	selected["member_ids"] = []string{member.User.ID}
+	var shared channel
+	callJSON(t, browser, channelURL, http.MethodPost, selected, browserHeaders, 201, &shared)
+	sendEvent(t, ctx, conn, event{Type: "subscribe", ChannelID: shared.ID})
+	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
+		t.Fatal("selected member denied")
+	}
+	callJSON(t, native, second+"/v1/channels/"+shared.ID+"/messages", http.MethodPost, msg, nativeHeaders, 201, nil)
+	if got := takeEvent(t, ctx, conn); got.Type != "message.created" || got.ChannelID != shared.ID {
+		t.Fatalf("missing private message: %+v", got)
+	}
+	var byRole channel
+	callJSON(t, browser, channelURL, http.MethodPost, map[string]any{"name": "Роль", "kind": "voice", "private": true, "allow_members": true}, browserHeaders, 201, &byRole)
+	callJSON(t, native, second+"/v1/channels/"+byRole.ID+"/voice-token", http.MethodPost, nil, nativeHeaders, 200, nil)
+	callJSON(t, native, channelURL, http.MethodGet, nil, nativeHeaders, 200, &channels)
+	if len(channels) != 4 {
+		t.Fatalf("wrong visible channel count: %+v", channels)
+	}
 	sendEvent(t, ctx, conn, subscribe)
 	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
 		t.Fatalf("subscription after joining: %+v", got)

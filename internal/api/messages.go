@@ -140,8 +140,8 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	defer rollback(tx)
 	var lastSeq int64
 	err = tx.QueryRow(ctx, `
-		SELECT c.last_seq FROM channels c JOIN space_members m ON m.space_id=c.space_id
-		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 FOR UPDATE OF c`,
+		SELECT c.last_seq FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+` FOR UPDATE OF c`,
 		id, input.AuthorID).Scan(&lastSeq)
 	if err != nil {
 		return message{}, false, err
@@ -164,7 +164,7 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 		VALUES ($1, $2, $3, $4, $5) RETURNING `+messageColumns,
 		id, input.AuthorID, nextSeq, input.ClientMessageID, input.Text))
 	if err == nil {
-		_, err = tx.Exec(ctx, "UPDATE channels SET last_seq=$2 WHERE id=$1", id, nextSeq)
+		_, err = tx.Exec(ctx, "UPDATE server_channels SET last_seq=$2 WHERE id=$1", id, nextSeq)
 	}
 	if err == nil {
 		_, err = tx.Exec(ctx, "SELECT pg_notify('spacevoice_events', $1)", "message:"+id+":"+created.ID)
