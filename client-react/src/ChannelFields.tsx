@@ -13,25 +13,125 @@ const kinds = [
   { value: 'voice', label: 'Голосовой' },
 ] as const
 
-export function ChannelFields({
+type ChannelFieldsProps = {
+  glass: boolean
+  busy: boolean
+  error: string
+} & (
+  | { mode: 'create'; initialKind: Channel['kind']; members: Member[] }
+  | { mode: 'rename'; initialName: string }
+)
+
+export function ChannelFields(props: ChannelFieldsProps) {
+  const { glass, busy, error } = props
+  const rename = props.mode === 'rename'
+  const [name, setName] = useState(rename ? props.initialName : '')
+  const [kind, setKind] = useState<Channel['kind']>(
+    rename ? 'text' : props.initialKind,
+  )
+  const submit = rename
+    ? busy
+      ? 'Сохраняем…'
+      : 'Сохранить'
+    : busy
+      ? 'Создаём…'
+      : 'Создать'
+  const disabled = busy || !name.trim()
+  const input = {
+    name: 'name',
+    value: name,
+    placeholder: 'Название',
+    maxLength: 80,
+    required: true,
+    autoComplete: 'off',
+  }
+  return (
+    <>
+      {!rename && (
+        <GlassTabsBasic
+          label="Тип канала"
+          name="kind"
+          options={kinds}
+          glass={glass}
+          disabled={busy}
+          value={kind}
+          onValueChange={setKind}
+        />
+      )}
+      <div className="my-5 text-sm font-medium">
+        {glass ? (
+          <Field className="grid gap-2" name="name">
+            <FieldLabel>Название канала</FieldLabel>
+            <GlassInput
+              {...input}
+              className="channelName w-full min-w-0"
+              size="lg"
+              shake={false}
+              clearLabel="Очистить название"
+              onValueChange={setName}
+            />
+          </Field>
+        ) : (
+          <label className="grid gap-2">
+            Название канала
+            <input
+              {...input}
+              className="h-12 min-w-0 rounded-full bg-white/10 px-4 text-base"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+      {!rename && (
+        <ChannelAccess
+          glass={glass}
+          busy={busy}
+          members={props.members}
+          kind={kind}
+          name={name}
+        />
+      )}
+      {error && <div role="alert">{error}</div>}
+      <div className="mt-5">
+        {glass ? (
+          <GlassButton
+            type="submit"
+            material="tinted"
+            className="w-full bg-[#0A84FF] text-white"
+            size="lg"
+            disabled={disabled}
+          >
+            {submit}
+          </GlassButton>
+        ) : (
+          <button
+            type="submit"
+            className="h-12 w-full rounded-full bg-[#0A84FF] font-semibold text-white"
+            disabled={disabled}
+          >
+            {submit}
+          </button>
+        )}
+      </div>
+    </>
+  )
+}
+
+function ChannelAccess({
   glass,
   busy,
-  initialKind,
   members,
-  error,
+  kind,
+  name,
 }: {
   glass: boolean
   busy: boolean
-  initialKind: Channel['kind']
   members: Member[]
-  error: string
+  kind: Channel['kind']
+  name: string
 }) {
-  const [kind, setKind] = useState(initialKind)
   const [privateChannel, setPrivate] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const [name, setName] = useState('')
-  const submit = busy ? 'Создаём…' : 'Создать'
-  const disabled = busy || !name.trim()
   function check(
     label: string,
     checked: boolean,
@@ -62,49 +162,8 @@ export function ChannelFields({
       </label>
     )
   }
-  const input = {
-    name: 'name',
-    value: name,
-    placeholder: 'Название',
-    maxLength: 80,
-    required: true,
-    autoComplete: 'off',
-  }
   return (
     <>
-      <GlassTabsBasic
-        label="Тип канала"
-        name="kind"
-        options={kinds}
-        glass={glass}
-        disabled={busy}
-        value={kind}
-        onValueChange={setKind}
-      />
-      <div className="my-5 text-sm font-medium">
-        {glass ? (
-          <Field className="grid gap-2" name="name">
-            <FieldLabel>Название канала</FieldLabel>
-            <GlassInput
-              {...input}
-              className="channelName w-full min-w-0"
-              size="lg"
-              shake={false}
-              clearLabel="Очистить название"
-              onValueChange={setName}
-            />
-          </Field>
-        ) : (
-          <label className="grid gap-2">
-            Название канала
-            <input
-              {...input}
-              className="h-12 min-w-0 rounded-full bg-white/10 px-4 text-base"
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-        )}
-      </div>
       <div className="flex">
         {check('Приватный канал', privateChannel, setPrivate, 'private')}
       </div>
@@ -144,28 +203,6 @@ export function ChannelFields({
           )}
         </div>
       )}
-      {error && <div role="alert">{error}</div>}
-      <div className="mt-5">
-        {glass ? (
-          <GlassButton
-            type="submit"
-            material="tinted"
-            className="w-full bg-[#0A84FF] text-white"
-            size="lg"
-            disabled={disabled}
-          >
-            {submit}
-          </GlassButton>
-        ) : (
-          <button
-            type="submit"
-            className="h-12 w-full rounded-full bg-[#0A84FF] font-semibold text-white"
-            disabled={disabled}
-          >
-            {submit}
-          </button>
-        )}
-      </div>
     </>
   )
 }

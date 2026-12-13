@@ -92,6 +92,42 @@ test('Канал без других участников и фокус на н�
   await dialog.getByRole('button', { name: 'Очистить название' }).click()
   await expect(input).toHaveValue('')
   await expect(input).toBeFocused()
-  await expect(dialog.locator('.channelName')).toHaveCSS('outline-style', 'none')
+  await expect(dialog.locator('.channelName')).toHaveCSS(
+    'outline-style',
+    'none',
+  )
   await dialog.screenshot({ path: info.outputPath('focus.png') })
+})
+
+test('Переименование канала сохраняет только новое название', async ({
+  page,
+}, info) => {
+  const requests = await mockApi(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'новости', exact: true }).hover()
+  await page.getByLabel('Переименовать канал · новости').click()
+  const dialog = page.getByRole('dialog', { name: 'Переименовать канал' })
+  const input = dialog.getByLabel('Название канала')
+  const save = dialog.getByRole('button', { name: 'Сохранить' })
+  await expect(input).toHaveValue('новости')
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0)
+  await expect(dialog.getByRole('radio')).toHaveCount(0)
+  const rect = await dialog.boundingBox()
+  await dialog.getByRole('button', { name: 'Очистить название' }).click()
+  await expect(save).toBeDisabled()
+  await input.fill('Объявления')
+  await expect(input).toHaveCSS('outline-style', 'none')
+  expect(await dialog.boundingBox()).toEqual(rect)
+  await dialog.screenshot({
+    path: info.outputPath('rename.png'),
+    animations: 'disabled',
+  })
+  await input.press('Enter')
+  await expect(dialog).toBeHidden()
+  await expect(
+    page.getByRole('button', { name: 'Объявления', exact: true }),
+  ).toBeVisible()
+  expect(requests.filter((r) => r.method === 'PATCH')).toEqual([
+    { path: 'channels/1', method: 'PATCH', body: { name: 'Объявления' } },
+  ])
 })

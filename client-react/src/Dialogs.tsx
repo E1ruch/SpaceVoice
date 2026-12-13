@@ -109,10 +109,10 @@ export function Dialogs({
     else setError(explain(err))
     setBusy(false)
   }
+  const channelForm = title === create || title === rename
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
     [invite]: 'Создать код',
-    [rename]: 'Сохранить',
     [grant]: 'Выдать доступ',
     Профиль: 'Выйти',
   }
@@ -164,7 +164,7 @@ export function Dialogs({
     <dialog
       ref={modal}
       aria-labelledby="dialog-title"
-      className={title === add || title === create ? 'serverDialog' : undefined}
+      className={title === add || channelForm ? 'serverDialog' : undefined}
       onCancel={(e) => {
         if (busy) e.preventDefault()
       }}
@@ -197,7 +197,7 @@ export function Dialogs({
         />
       )}
       <form
-        className={title === create ? undefined : 'standardForm'}
+        className={channelForm ? undefined : 'standardForm'}
         id={title === add ? 'add-server-form' : undefined}
         onSubmit={async (e) => {
           e.preventDefault()
@@ -369,6 +369,7 @@ export function Dialogs({
             ))}
           {title === create && (
             <ChannelFields
+              mode="create"
               glass={glass}
               busy={busy}
               initialKind={kind ?? 'text'}
@@ -376,16 +377,14 @@ export function Dialogs({
               error={error}
             />
           )}
-          {title === rename && (
-            <label>
-              Название канала
-              <input
-                name="name"
-                required
-                defaultValue={target?.name}
-                maxLength={80}
-              />
-            </label>
+          {title === rename && target && (
+            <ChannelFields
+              mode="rename"
+              glass={glass}
+              busy={busy}
+              initialName={target.name}
+              error={error}
+            />
           )}
           {title === grant && !notice && (
             <label>
@@ -402,10 +401,10 @@ export function Dialogs({
               </select>
             </label>
           )}
-          {title !== create && !buttons[title] && (
+          {!channelForm && !buttons[title] && (
             <p>Эта функция пока недоступна.</p>
           )}
-          {title !== create && error && <p role="alert">{error}</p>}
+          {!channelForm && error && <p role="alert">{error}</p>}
           {notice && <p role="status">{notice}</p>}
           {title !== add && buttons[title] && !result && !notice && (
             <button
