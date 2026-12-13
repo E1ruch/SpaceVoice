@@ -1,0 +1,104 @@
+import { useQuery } from '@tanstack/react-query'
+
+export type User = { id: string; email: string; display_name: string }
+export type Space = {
+  id: string
+  name: string
+  role: 'owner' | 'member'
+  logo?: string
+}
+export type Member = Pick<User, 'id' | 'display_name'> & Pick<Space, 'role'>
+export type Channel = {
+  id: string
+  space_id: string
+  kind: 'voice' | 'text'
+  name: string
+  private: boolean
+}
+export type Message = {
+  id: string
+  seq: number
+  channel_id: string
+  author_id: string
+  text: string
+  created_at: string
+}
+
+const errors: Record<string, string> = {
+  invalid_origin: 'Проверьте адрес приложения и APP_ORIGIN на сервере.',
+  invalid_credentials: 'Неверная почта или пароль.',
+  invalid_credentials_format: 'Проверьте почту и длину пароля.',
+  invalid_display_name: 'Имя должно содержать от 1 до 40 символов.',
+  email_in_use: 'Эта почта уже зарегистрирована.',
+  auth_rate_limited: 'Слишком много попыток. Попробуйте через минуту.',
+  auth_busy: 'Сервер занят. Попробуйте ещё раз.',
+  invalid_session: 'Сессия истекла. Войдите снова.',
+  invalid_name: 'Введите название длиной до 80 символов.',
+  invalid_logo: 'Не удалось обработать логотип.',
+  invite_not_found: 'Код неверный, уже использован или истёк.',
+  already_member: 'Вы уже на этом сервере.',
+  owner_required: 'Это действие доступно только владельцу.',
+  space_not_found: 'Сервер недоступен.',
+  channel_not_found: 'Канал недоступен.',
+  channel_exists: 'Такой канал уже существует.',
+  invalid_channel: 'Проверьте тип и название канала (до 80 символов).',
+  invalid_channel_members: 'Проверьте выбранных участников.',
+  channel_member_unavailable: 'Доступ уже есть или участник недоступен.',
+  invalid_message: 'Введите сообщение длиной до 2000 символов.',
+  body_too_large: 'Слишком большой объём данных.',
+}
+export class ApiError extends Error {
+  constructor(readonly code: string) {
+    super(errors[code] ?? 'Сервер недоступен. Повторите попытку.')
+  }
+}
+
+export async function api<T>(
+  path: string,
+  body?: object,
+  method = body ? 'POST' : 'GET',
+  signal?: AbortSignal,
+): Promise<T> {
+  const response = await fetch('/v1/' + path, {
+    method,
+    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: JSON.stringify(body),
+  })
+  if (response.status === 204) return undefined as T
+  const data = await response.json().catch(() => null)
+  if (!response.ok || data === null)
+    throw new ApiError(data?.error ?? 'unavailable')
+  return data
+}
+
+export async function list<T extends { id: string }>(
+  path: string,
+  signal: AbortSignal,
+) {
+  const result: T[] = []
+  let cursor = ''
+  for (;;) {
+    const page = await api<T[]>(path + cursor, undefined, 'GET', signal)
+    result.push(...page)
+    if (page.length < 100) return result
+    const next = '?after_id=' + encodeURIComponent(page[page.length - 1].id)
+    if (next === cursor) throw new ApiError('invalid_cursor')
+    cursor = next
+  }
+}
+
+export function useList<T extends { id: string }>(user: User, path: string) {
+  return useQuery({
+    queryKey: [user.id, path],
+    enabled: !!path,
+    queryFn: ({ signal }) => list<T>(path, signal),
+  })
+}
+export function explain(error: unknown) {
+  return error instanceof ApiError
+    ? error.message
+    : 'Не удалось связаться с сервером. Проверьте соединение.'
+}

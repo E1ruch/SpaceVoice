@@ -1,17 +1,26 @@
+import { mockApi } from './api'
 import { test, expect } from '@playwright/test'
 
 for (const width of [320, 740, 900, 1110, 1440]) {
   test('Экран ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 820 })
+    await mockApi(page)
     await page.goto('/')
     const button = (name: string) =>
       page.getByRole('button', { name, exact: true }).first()
     await expect(page.locator('h1')).toHaveText('общий')
     if (width === 320) await button('Поиск').click()
-    else await page.locator('.popup').waitFor()
+    else {
+      await page.locator('.server').click()
+      await page.locator('.popup').waitFor()
+    }
     await page.waitForTimeout(700)
     await page.screenshot({ path: info.outputPath(width + '.png') })
     const search = page.getByLabel('Поиск в канале')
+    if (width !== 320) {
+      await page.keyboard.press('Escape')
+      await button('Поиск').click()
+    }
     await search.click()
     await search.fill('ЛОББИ')
     await expect(page.locator('.message')).toHaveCount(2)
@@ -34,18 +43,22 @@ test('Без WebGL2', async ({ page }) => {
   await page.addInitScript(() => {
     HTMLCanvasElement.prototype.getContext = () => null
   })
+  await mockApi(page)
   await page.goto('/')
   await expect(page.getByRole('switch')).toBeDisabled()
+  await page.locator('.server').click()
   await page.locator('.popup').getByText('Создать канал').click()
-  await page.getByLabel('Название текстового канала').fill('книги')
+  await page.getByLabel('Название канала').fill('книги')
   await page.getByRole('button', { name: 'Создать', exact: true }).click()
   await expect(page.locator('h1')).toHaveText('книги')
 })
 test('Переключение оформления сохраняет запрос и черновик', async ({
   page,
 }) => {
+  await mockApi(page)
   await page.goto('/')
   const search = page.getByLabel('Поиск в канале')
+  await page.getByRole('button', { name: 'Поиск', exact: true }).click()
   await search.fill('навигацию')
   const draft = page.getByLabel('Сообщение', { exact: true })
   await draft.fill('черновик')

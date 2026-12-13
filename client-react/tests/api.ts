@@ -1,0 +1,99 @@
+import { type Page } from '@playwright/test'
+import { messages, people } from './data'
+export async function mockApi(
+  page: Page,
+  opts = { signedIn: true, empty: false, owner: true },
+) {
+  const requests: {
+    path: string
+    method: string
+    body: Record<string, unknown>
+  }[] = []
+  const user = { id: '4', display_name: people[4], email: 'demo@example.org' }
+  const spaces = opts.empty
+    ? []
+    : [{ id: 'a', name: 'Орбита', role: opts.owner ? 'owner' : 'member' }]
+  const channels = [
+    'общий',
+    'новости',
+    'игры',
+    'музыка',
+    'для своих',
+    'Лобби',
+  ].map((name, i) => ({
+    id: String(i),
+    space_id: 'a',
+    name,
+    kind: i === 5 ? 'voice' : 'text',
+    private: i === 4,
+  }))
+  const history = messages.map(([author, time, text], seq) => ({
+    id: String(seq),
+    channel_id: '0',
+    author_id: String(author),
+    text,
+    seq,
+    created_at: '2026-12-13T' + time + ':00Z',
+  }))
+  await page.route('**/v1/**', async (route) => {
+    const req = route.request()
+    const path = req.url().split('/v1/')[1]
+    const method = req.method()
+    const body = req.postDataJSON() ?? {}
+    requests.push({ path, method, body })
+    const send = (json: unknown, status = 200) =>
+      route.fulfill({ json, status })
+    if (path === 'auth/register') return send(user, 201)
+    if (path === 'auth/login') {
+      opts.signedIn = true
+      return send({ user })
+    }
+    if (!opts.signedIn) return send({ error: 'invalid_session' }, 401)
+    if (path === 'auth/logout') {
+      opts.signedIn = false
+      return route.fulfill({ status: 204 })
+    }
+    if (path === 'me') return send(user)
+    if (path === 'spaces' && method === 'GET') return send(spaces)
+    if (path === 'spaces') {
+      spaces.push({ id: 'b', role: 'owner', ...body })
+      return send(spaces.at(-1), 201)
+    }
+    if (path === 'invites/accept') {
+      spaces.push({ id: 'c', name: 'Вторая группа', role: 'member' })
+      return send({ space_id: 'c' })
+    }
+    if (path.endsWith('/invites'))
+      return send({ code: 'ABC', expires_at: '2027-01-01T10:00:00Z' }, 201)
+    if (path.endsWith('/channels')) {
+      if (method === 'GET') return send(channels)
+      channels.push({ ...body, id: '6', space_id: 'a' })
+      return send(channels.at(-1), 201)
+    }
+    if (method === 'PATCH') {
+      const c = channels.find((c) => 'channels/' + c.id === path)!
+      c.name = body.name
+      return send(c)
+    }
+    if (path.endsWith('/members') && method === 'POST')
+      return route.fulfill({ status: 204 })
+    if (path.endsWith('/members'))
+      return send(
+        people.map((display_name, i) => ({
+          id: String(i),
+          display_name,
+          role: i === 4 ? 'owner' : 'member',
+        })),
+      )
+    if (path.endsWith('/messages')) {
+      if (method === 'GET')
+        return send(path === 'channels/0/messages' ? history : [])
+      return send(
+        { ...history[0], ...body, author_id: '4', id: '8', seq: 8 },
+        201,
+      )
+    }
+    return send({ error: 'route_not_found' }, 404)
+  })
+  return requests
+}

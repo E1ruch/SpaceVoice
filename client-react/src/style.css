@@ -616,3 +616,214 @@ form input {
 .rail [aria-current='true']:hover {
   background: #eee;
 }
+.center {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  background: radial-gradient(ellipse at 50% 35%, #19191d, black 70%);
+  padding: 16px;
+}
+.app > .center {
+  min-height: 0;
+  flex: 1;
+}
+.panel {
+  width: min(390px, 100%);
+  min-width: 0;
+  background: var(--sv-panel);
+  border: 1px solid var(--sv-edge);
+  border-radius: 20px;
+  padding: clamp(18px, 5vw, 32px);
+  box-shadow:
+    0 20px 60px #0008,
+    inset 0 1px #ffffff12;
+}
+.brand {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.7px;
+  margin-bottom: 26px;
+}
+fieldset {
+  min-width: 0;
+}
+form label:not([hidden]) {
+  display: block;
+  color: #ddd;
+  font-size: 14px;
+  margin-top: 16px;
+}
+form input,
+form select {
+  min-width: 0;
+  width: 100%;
+  margin-top: 7px;
+  border-radius: 16px;
+  border: 1px solid var(--sv-edge);
+  background: var(--sv-solid);
+  color: white;
+  padding: 11px 14px;
+  font-size: 16px;
+}
+form input[type='file'] {
+  font-size: 13px;
+  padding: 10px;
+}
+::file-selector-button {
+  cursor: pointer;
+  margin-right: 8px;
+  color: white;
+  font-weight: 600;
+}
+form .loginInput {
+  margin-top: 7px;
+  height: 46px !important;
+  border-radius: 16px;
+  background: var(--sv-solid);
+}
+.loginInput input {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+}
+.loginInput:focus-within {
+  outline: 2px solid white;
+}
+.loginInput input:focus-visible {
+  outline: none !important;
+}
+.login [role='radiogroup'] {
+  width: 100%;
+  justify-content: space-around;
+}
+.login [role='radio'] {
+  flex: 1;
+}
+.primary,
+form button[type='submit'],
+.login form button.primary {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  background: white;
+  color: #09090b;
+  border-radius: 16px;
+  min-height: 46px;
+  margin-top: 22px;
+  font-weight: 650;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: #222226;
+  border-radius: 16px;
+  margin-top: 12px;
+}
+.tabs button {
+  padding: 7px;
+  flex: 1;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.tabs [aria-pressed='true'] {
+  background: #44444a;
+}
+.hint {
+  color: var(--sv-secondary);
+  font-size: 13px;
+}
+[role='alert'] {
+  color: var(--sv-danger);
+  font-size: 14px;
+  padding: 10px 0;
+}
+[role='alert'] button {
+  text-decoration: underline;
+}
+dialog {
+  max-height: 90dvh;
+  overflow: auto;
+}
+form .check:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: white;
+  margin: 0;
+}
+.channelFields {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 10px;
+}
+.preview {
+  margin: 12px auto;
+  width: 72px;
+  border-radius: 18px;
+}
+.rail img {
+  width: 46px;
+  height: 46px;
+  border-radius: inherit;
+}
+.person,
+.message {
+  overflow-wrap: anywhere;
+}
+.spaceName,
+.server span[title] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  display: block;
+  text-align: left;
+}
+.server > span {
+  min-width: 0;
+}
+.channelRow {
+  position: relative;
+}
+.channelTools {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  opacity: 0;
+  pointer-events: none;
+}
+.channelTools button {
+  width: 30px;
+}
+.channelTools svg {
+  width: 17px;
+}
+.channelRow:is(:hover, :focus-within) .channelTools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.channelRow:is(:hover, :focus-within) .channel {
+  padding-right: 66px;
+}
+@media (hover: none) {
+  .channelTools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .channel {
+    padding-right: 66px;
+  }
+}

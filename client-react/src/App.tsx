@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowDown01Icon,
@@ -13,15 +13,29 @@ import {
   HashtagIcon,
   VolumeHighIcon,
   Menu01Icon,
-  ArrowUp02Icon,
   Layers01Icon,
-  Moon02Icon,
-  SaturnIcon,
-  GameController01Icon,
   LockKeyIcon,
 } from '@hugeicons/core-free-icons'
 import { Header, Search, ServerMenu, useGlass } from './glass'
-import { people, spaces, messages, filterMessages, type Message } from './demo'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  useList,
+  explain,
+  type Space,
+  type User,
+  type Member,
+  type Channel,
+} from './api'
+import { Avatar, Chat, type Draft } from './Chat'
+import {
+  Dialogs,
+  create,
+  add,
+  rename,
+  grant,
+  invite,
+  type Dialog,
+} from './Dialogs'
 
 function icon(shape: typeof Add01Icon, size = 20) {
   return (
@@ -45,45 +59,56 @@ function action(
     </button>
   )
 }
-function avatar(id: number) {
-  return (
-    <span aria-hidden className={'avatar a' + id}>
-      {people[id]
-        .split(' ')
-        .map((word) => word[0])
-        .join('')}
-    </span>
-  )
-}
-
-const initialChannels = ['общий', 'новости', 'игры', 'музыка', 'для своих']
-const create = 'Создать канал'
-const invite = 'Пригласить на сервер'
-const mobile = () => matchMedia('(max-width:739px)').matches
-
-export function App() {
+export function App({
+  user,
+  endSession,
+}: {
+  user: User
+  endSession: () => void
+}) {
   const { glass, toggle, reason } = useGlass()
-  const [space, setSpace] = useState(0)
-  const [channel, setChannel] = useState(initialChannels[0])
-  const [extra, setExtra] = useState<Record<number, string[]>>({})
+  const client = useQueryClient()
+  const [selected, setSelected] = useState('')
+  const [channelsBySpace, setChannels] = useState<Record<string, string>>({})
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [navigation, setNavigation] = useState(false)
   const [members, setMembers] = useState(false)
-  const [search, setSearch] = useState(() => !mobile())
+  const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const [dialog, setDialog] = useState('')
-  const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [history, setHistory] = useState<Record<string, Message[]>>({
-    '0/общий': messages,
-  })
-  const modal = useRef<HTMLDialogElement>(null)
-  const feed = useRef<HTMLOListElement>(null)
+  const [dialog, setDialog] = useState<Dialog>()
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const searchButton = useRef<HTMLDivElement>(null)
-  const key = space + '/' + channel
-  const draft = drafts[key] ?? ''
-  const items = filterMessages(history[key] ?? [], query)
-  const channels = [...initialChannels, ...(extra[space] ?? [])]
-  const privateChannel = channel === 'для своих'
+  const spaces = useList<Space>(user, 'spaces')
+  const space = spaces.data?.find((s) => s.id === selected) ?? spaces.data?.[0]
+  const owner = space?.role === 'owner'
+  const channels = useList<Channel>(
+    user,
+    space ? 'spaces/' + space.id + '/channels' : '',
+  )
+  const people = useList<Member>(
+    user,
+    space ? 'spaces/' + space.id + '/members' : '',
+  )
+  const text = channels.data?.filter((c) => c.kind === 'text') ?? []
+  const channel =
+    text.find((c) => c.id === channelsBySpace[space?.id ?? '']) ?? text[0]
+  function open(title: string, target?: Channel, kind?: Channel['kind']) {
+    setDialog({ title, target, kind })
+  }
+  function selectSpace(id: string) {
+    setSelected(id)
+    setNavigation(false)
+    setQuery('')
+  }
+  function select(c: Channel) {
+    if (c.kind === 'voice') {
+      open('Голосовая связь')
+      return
+    }
+    setChannels({ ...channelsBySpace, [c.space_id]: c.id })
+    setNavigation(false)
+    setQuery('')
+  }
   function closeSearch() {
     setSearch(false)
     setQuery('')
@@ -91,32 +116,14 @@ export function App() {
       searchButton.current?.querySelector('button')?.focus(),
     )
   }
-  function select(name: string) {
-    setChannel(name)
-    setQuery('')
-    setNavigation(false)
-  }
-  function send() {
-    if (!draft.trim()) return
-    const time = new Date().toLocaleTimeString('ru', {
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-    setHistory({
-      ...history,
-      [key]: [...(history[key] ?? []), [4, time, draft.trim()]],
-    })
-    setDrafts({ ...drafts, [key]: '' })
-    setQuery('')
-  }
-  useEffect(() => {
-    if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
-  }, [key, history])
-  useEffect(() => {
-    if (dialog) modal.current?.showModal()
-  }, [dialog])
-  function group(label: string, children: ReactNode) {
-    const id = space + label
+  const actions = [
+    { label: invite, icon: icon(UserAdd01Icon), run: () => open(invite) },
+    { label: create, icon: icon(Add01Icon), run: () => open(create) },
+    { label: 'Настройки сервера', icon: icon(Settings02Icon) },
+    { label: 'Создать категорию', icon: icon(Layers01Icon) },
+  ]
+  function group(label: string, kind: Channel['kind']) {
+    const id = space?.id + label
     return (
       <section>
         <div className="line">
@@ -128,18 +135,55 @@ export function App() {
             {icon(ArrowDown01Icon, 15)}
             {label}
           </button>
-          {action(create, Add01Icon, () => setDialog(create))}
+          {owner &&
+            action(create, Add01Icon, () => open(create, undefined, kind))}
         </div>
-        {!collapsed[id] && children}
+        {!collapsed[id] &&
+          channels.data
+            ?.filter((c) => c.kind === kind)
+            .map((c) => (
+              <div className="channelRow" key={c.id}>
+                <button
+                  className="channel"
+                  title={c.name}
+                  aria-current={c.id === channel?.id}
+                  onClick={() => select(c)}
+                >
+                  {icon(
+                    c.private
+                      ? LockKeyIcon
+                      : kind === 'voice'
+                        ? VolumeHighIcon
+                        : HashtagIcon,
+                  )}
+                  <span>{c.name}</span>
+                </button>
+                {owner && (
+                  <div className="channelTools">
+                    {action(
+                      (c.private ? grant : invite) + ' · ' + c.name,
+                      UserAdd01Icon,
+                      () => open(c.private ? grant : invite, c),
+                    )}
+                    {action(rename + ' · ' + c.name, Settings02Icon, () =>
+                      open(rename, c),
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
       </section>
     )
   }
-  const actions = [
-    { label: invite, icon: icon(UserAdd01Icon), run: () => setDialog(invite) },
-    { label: create, icon: icon(Add01Icon), run: () => setDialog(create) },
-    { label: 'Настройки сервера', icon: icon(Settings02Icon) },
-    { label: 'Создать категорию', icon: icon(Layers01Icon) },
-  ]
+  function failure(error: Error | null, retry: () => void) {
+    return (
+      error && (
+        <div role="alert">
+          {explain(error)} <button onClick={retry}>Повторить</button>
+        </div>
+      )
+    )
+  }
   return (
     <div
       className={'app ' + (glass ? 'glass' : 'flat')}
@@ -160,7 +204,6 @@ export function App() {
           />
         </svg>
         <strong>SpaceVoice</strong>
-        <small>Прототип</small>
         <button
           role="switch"
           aria-checked={glass}
@@ -171,231 +214,216 @@ export function App() {
           Стекло
           <i />
         </button>
-        <button aria-label="Профиль" onClick={() => setDialog('Профиль')}>
-          {avatar(4)}
+        <button
+          aria-label="Профиль"
+          title={user.display_name}
+          onClick={() => open('Профиль')}
+        >
+          <Avatar name={user.display_name} />
         </button>
       </header>
-      <div className="layout">
-        {navigation && (
-          <button
-            className="veil"
-            aria-label="Закрыть навигацию"
-            onClick={() => setNavigation(false)}
-          />
-        )}
-        <nav className={navigation ? 'shown' : ''}>
-          <div className="rail">
-            {spaces.map((name, i) => (
-              <button
-                key={name}
-                title={name}
-                aria-label={name}
-                aria-current={space === i}
-                onClick={() => {
-                  setSpace(i)
-                  select('общий')
-                }}
-              >
-                {icon([SaturnIcon, Moon02Icon, GameController01Icon][i], 26)}
-              </button>
-            ))}
-            <hr />
-            {action('Добавить сервер', Add01Icon, () =>
-              setDialog('Добавить сервер'),
-            )}
-          </div>
-          <aside>
-            <div className="line top">
-              <ServerMenu glass={glass} initial={!mobile()} actions={actions}>
-                {spaces[space]}
-                {icon(ArrowDown01Icon)}
-              </ServerMenu>
-              {action(invite, UserAdd01Icon, () => setDialog(invite))}
-            </div>
-            {group(
-              'Текстовые каналы',
-              channels.map((name) => (
-                <button
-                  key={name}
-                  className="channel"
-                  aria-current={channel === name}
-                  onClick={() => select(name)}
-                >
-                  {icon(name === 'для своих' ? LockKeyIcon : HashtagIcon)}
-                  <span>{name}</span>
-                </button>
-              )),
-            )}
-            {group(
-              'Голосовые каналы',
-              ['Лобби', 'Команда 1', 'Команда 2'].map((name) => (
-                <button
-                  className="channel"
-                  key={name}
-                  onClick={() => setDialog('Голосовая связь')}
-                >
-                  {icon(VolumeHighIcon)}
-                  {name}
-                </button>
-              )),
-            )}
-          </aside>
-        </nav>
-        <main>
-          <Header glass={glass}>
-            {action(
-              'Навигация',
-              Menu01Icon,
-              () => setNavigation(true),
-              'mobile',
-            )}
-            <h1>
-              {icon(privateChannel ? LockKeyIcon : HashtagIcon)}
-              <span>{channel}</span>
-            </h1>
-            {action(
-              'Уведомления',
-              Notification02Icon,
-              () => setDialog('Уведомления'),
-              'secondary',
-            )}
-            {action(
-              'Закреплённые сообщения',
-              PinIcon,
-              () => setDialog('Закреплённые сообщения'),
-              'secondary',
-            )}
-            {action(
-              'Участники',
-              UserGroupIcon,
-              () => setMembers(!members),
-              members ? 'active' : '',
-            )}
-            <div ref={searchButton} className="search">
-              {search ? (
-                <>
-                  <Search glass={glass} value={query} change={setQuery} />
-                  {action('Закрыть поиск', Cancel01Icon, closeSearch)}
-                </>
-              ) : (
-                action('Поиск', Search01Icon, () => {
-                  setSearch(true)
-                  requestAnimationFrame(() =>
-                    searchButton.current?.querySelector('input')?.focus(),
-                  )
-                })
-              )}
-            </div>
-          </Header>
-          <ol ref={feed}>
-            <li className="date">
-              {query ? 'Найдено сообщений · ' + items.length : 'Сегодня'}
-            </li>
-            {items.map(([id, time, text], index) => (
-              <li className="message" key={index}>
-                {avatar(id)}
-                <div>
-                  <b>{people[id]}</b>
-                  <time>{time}</time>
-                  <p>{text}</p>
+      {failure(spaces.error, () => spaces.refetch())}
+      {!space ? (
+        <div className="center">
+          {spaces.isPending
+            ? 'Загрузка серверов…'
+            : !spaces.error && (
+                <div className="panel">
+                  <h1>Ваш первый сервер</h1>
+                  <p>
+                    Создайте свой сервер или присоединитесь по коду приглашения.
+                  </p>
+                  <button className="primary" onClick={() => open(add)}>
+                    {add}
+                  </button>
                 </div>
-              </li>
-            ))}
-            {!items.length && (
-              <li className="empty">
-                {query ? 'Ничего не найдено' : 'Здесь пока нет сообщений'}
-              </li>
-            )}
-          </ol>
-          <div className="composer">
-            <textarea
-              rows={1}
-              placeholder={'Написать в #' + channel}
-              aria-label="Сообщение"
-              value={draft}
-              onChange={(e) => setDrafts({ ...drafts, [key]: e.target.value })}
-              onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
-            />
-            <button
-              aria-label="Отправить"
-              disabled={!draft.trim()}
-              onClick={send}
-            >
-              {icon(ArrowUp02Icon)}
-            </button>
-          </div>
-        </main>
-        {members && (
-          <aside className="members">
-            <div className="line">
-              <b>Участники · {people.length}</b>
-              {action('Закрыть участников', Cancel01Icon, () =>
-                setMembers(false),
               )}
-            </div>
-            {people.map((name, id) => (
-              <div className="person" key={name}>
-                {avatar(id)}
-                {name}
-              </div>
-            ))}
-          </aside>
-        )}
-      </div>
-      <dialog ref={modal} onClose={() => setDialog('')}>
-        <div className="line">
-          <b>{dialog}</b>
-          {action('Закрыть', Cancel01Icon, () => modal.current?.close())}
         </div>
-        {dialog === create ? (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const input = e.currentTarget.elements.namedItem(
-                'channel',
-              ) as HTMLInputElement
-              const name = input.value.trim()
-              if (!name || channels.includes(name)) {
-                input.setCustomValidity('Введите уникальное имя')
-                input.reportValidity()
-                return
-              }
-              setExtra({ ...extra, [space]: [...(extra[space] ?? []), name] })
-              select(name)
-              modal.current?.close()
-            }}
-          >
-            <label>
-              Название текстового канала
-              <input
-                name="channel"
-                required
-                maxLength={60}
-                onChange={(e) => e.target.setCustomValidity('')}
+      ) : (
+        <div className="layout">
+          {navigation && (
+            <button
+              className="veil"
+              aria-label="Закрыть навигацию"
+              onClick={() => setNavigation(false)}
+            />
+          )}
+          <nav className={navigation ? 'shown' : ''}>
+            <div className="rail">
+              {spaces.data?.map((s) => (
+                <button
+                  key={s.id}
+                  title={s.name}
+                  aria-label={s.name}
+                  aria-current={space.id === s.id}
+                  onClick={() => selectSpace(s.id)}
+                >
+                  {s.logo ? (
+                    <img src={'data:image/png;base64,' + s.logo} alt="" />
+                  ) : (
+                    Array.from(s.name).slice(0, 2).join('').toUpperCase()
+                  )}
+                </button>
+              ))}
+              <hr />
+              {action(add, Add01Icon, () => open(add))}
+            </div>
+            <aside>
+              <div className="line top">
+                {owner ? (
+                  <>
+                    <ServerMenu
+                      key={space.id}
+                      glass={glass}
+                      initial={false}
+                      actions={actions}
+                    >
+                      <span title={space.name}>{space.name}</span>
+                      {icon(ArrowDown01Icon)}
+                    </ServerMenu>
+                    {action(invite, UserAdd01Icon, () => open(invite))}
+                  </>
+                ) : (
+                  <b className="spaceName" title={space.name}>
+                    {space.name}
+                  </b>
+                )}
+              </div>
+              {failure(channels.error, () => channels.refetch())}
+              {group('Текстовые каналы', 'text')}
+              {group('Голосовые каналы', 'voice')}
+            </aside>
+          </nav>
+          <main>
+            <Header glass={glass}>
+              {action(
+                'Навигация',
+                Menu01Icon,
+                () => setNavigation(true),
+                'mobile',
+              )}
+              <h1>
+                {channel && icon(channel.private ? LockKeyIcon : HashtagIcon)}
+                <span>{channel?.name ?? space.name}</span>
+              </h1>
+              {action(
+                'Уведомления',
+                Notification02Icon,
+                () => open('Уведомления'),
+                'secondary',
+              )}
+              {action(
+                'Закреплённые сообщения',
+                PinIcon,
+                () => open('Закреплённые сообщения'),
+                'secondary',
+              )}
+              {action(
+                'Участники',
+                UserGroupIcon,
+                () => setMembers(!members),
+                members ? 'active' : '',
+              )}
+              {channel && (
+                <div ref={searchButton} className="search">
+                  {search ? (
+                    <>
+                      <Search glass={glass} value={query} change={setQuery} />
+                      {action('Закрыть поиск', Cancel01Icon, closeSearch)}
+                    </>
+                  ) : (
+                    action('Поиск', Search01Icon, () => {
+                      setSearch(true)
+                      requestAnimationFrame(() =>
+                        searchButton.current?.querySelector('input')?.focus(),
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </Header>
+            {channel ? (
+              <Chat
+                key={channel.id}
+                user={user}
+                channel={channel}
+                members={people.data ?? []}
+                query={query}
+                clearSearch={() => setQuery('')}
+                endSession={endSession}
+                draft={drafts[channel.id] ?? { text: '' }}
+                change={(draft) =>
+                  setDrafts((prev) => ({ ...prev, [channel.id]: draft }))
+                }
               />
-            </label>
-            <button>Создать</button>
-          </form>
-        ) : dialog === invite ? (
-          <p>
-            Демонстрационный код для сервера «{spaces[space]}» · ORBIT-0
-            {space + 1}. Действует только как пример.
-          </p>
-        ) : dialog === 'Профиль' ? (
-          <p>{people[4]} · Демо-аккаунт</p>
-        ) : (
-          <p>Эта функция пока недоступна в прототипе.</p>
-        )}
-      </dialog>
+            ) : (
+              <div className="empty">
+                {channels.isPending
+                  ? 'Загрузка каналов…'
+                  : channels.error
+                    ? failure(channels.error, () => channels.refetch())
+                    : 'Нет доступных текстовых каналов'}
+              </div>
+            )}
+          </main>
+          {members && (
+            <aside className="members">
+              <div className="line">
+                <b>Участники · {people.data?.length ?? 0}</b>
+                {action('Обновить участников', ArrowDown01Icon, () =>
+                  people.refetch(),
+                )}
+                {action('Закрыть участников', Cancel01Icon, () =>
+                  setMembers(false),
+                )}
+              </div>
+              {failure(people.error, () => people.refetch())}
+              {people.data?.map((m) => (
+                <div className="person" key={m.id}>
+                  <Avatar name={m.display_name} />
+                  <div>
+                    {m.display_name}
+                    {m.role === 'owner' && <div className="hint">Владелец</div>}
+                  </div>
+                </div>
+              ))}
+            </aside>
+          )}
+        </div>
+      )}
+      {dialog && (
+        <Dialogs
+          dialog={dialog}
+          user={user}
+          space={space}
+          members={people.data ?? []}
+          close={() => setDialog(undefined)}
+          endSession={endSession}
+          selectSpace={(id) => {
+            selectSpace(id)
+            void spaces.refetch()
+          }}
+          saveChannel={(c, created) => {
+            const key = [user.id, 'spaces/' + c.space_id + '/channels']
+            void client.cancelQueries({ queryKey: key })
+            client.setQueryData<Channel[]>(key, (old = []) =>
+              old.some((item) => item.id === c.id)
+                ? old.map((item) => (item.id === c.id ? c : item))
+                : [...old, c],
+            )
+            if (created) {
+              setCollapsed({
+                ...collapsed,
+                [c.space_id +
+                (c.kind === 'text' ? 'Текстовые каналы' : 'Голосовые каналы')]:
+                  false,
+              })
+              if (c.kind === 'text') select(c)
+            }
+            void channels.refetch()
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -28,9 +28,3 @@ export const messages: Message[] = [
   [4, '17:52', 'Тогда я беру на себя навигацию.'],
   [1, '17:54', 'Договорились! Встречаемся в лобби в 20:00.'],
 ]
-export function filterMessages(items: Message[], query: string) {
-  const needle = query.trim().toLocaleLowerCase('ru')
-  return items.filter(([, , text]) =>
-    text.toLocaleLowerCase('ru').includes(needle),
-  )
-}

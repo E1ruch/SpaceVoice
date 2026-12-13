@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { expect, test } from 'vitest'
+import { fireEvent, render } from '@testing-library/react'
+import { filterMessages } from './Chat'
+import { checkSize } from './logo'
+import { list } from './api'
+import { vi } from 'vitest'
+const messages = ['текст', 'Две команды'].map((text, seq) => ({
+  text,
+  seq,
+  id: String(seq),
+  channel_id: 'a',
+  author_id: 'b',
+  created_at: '',
+}))
+test('Лимиты логотипа симметричны', () => {
+  expect(() => checkSize(6000, 4000)).not.toThrow()
+  for (const [w, h] of [
+    [6001, 4000],
+    [1, 33],
+    [33, 1],
+    [0, 1],
+  ])
+    expect(() => checkSize(w, h)).toThrow()
+})
+test('Следующая страница начинается после последнего id', async () => {
+  const rows = Array.from({ length: 100 }, (_, id) => ({ id: String(id) }))
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(rows))
+    .mockResolvedValueOnce(Response.json([{ id: '100' }]))
+  vi.stubGlobal('fetch', fetcher)
+  try {
+    expect(await list('spaces', new AbortController().signal)).toHaveLength(101)
+    expect(fetcher.mock.calls[1][0]).toBe('/v1/spaces?after_id=99')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+import { Search } from './glass'
+
+test('Поиск по тексту учитывает русский регистр и пробелы', () => {
+  expect(filterMessages(messages, '  КОМАНДЫ ')).toEqual([messages[1]])
+  expect(filterMessages(messages, '   ')).toEqual(messages)
+})
+test('Очистка возвращает фокус в обычное поле', () => {
+  let query = 'игры'
+  const view = render(
+    <Search
+      glass={false}
+      value={query}
+      change={(value) => {
+        query = value
+      }}
+    />,
+  )
+  fireEvent.click(view.getByLabelText('Очистить поиск'))
+  expect(query).toBe('')
+  expect(document.activeElement).toBe(view.getByRole('textbox'))
+})
