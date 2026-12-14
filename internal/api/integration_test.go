@@ -227,8 +227,22 @@ func TestChatAcrossReplicas(t *testing.T) {
 	editURL := first + "/v1/channels/" + secret.ID
 	rename := map[string]string{"name": "Закрытая группа"}
 	callJSON(t, native, editURL, http.MethodPatch, rename, nativeHeaders, 404, nil)
+	topic := strings.Repeat("🌎", 1024)
+	settings := map[string]any{"name": secret.Name, "topic": topic + "!", "slow_mode_seconds": 30}
+	callJSON(t, browser, editURL, http.MethodPatch, settings, browserHeaders, 400, nil)
+	settings["topic"] = topic
+	settings["slow_mode_seconds"] = 20
+	callJSON(t, browser, editURL, http.MethodPatch, settings, browserHeaders, 400, nil)
+	settings["slow_mode_seconds"] = 30
+	callJSON(t, browser, editURL, http.MethodPatch, settings, browserHeaders, 200, nil)
 	var renamed channel
 	callJSON(t, browser, editURL, http.MethodPatch, rename, browserHeaders, 200, &renamed)
+	if renamed.Topic != topic || renamed.SlowModeSeconds != 30 {
+		t.Fatal("rename lost settings")
+	}
+	callJSON(t, browser, secretURL, http.MethodPost, msg, browserHeaders, 200, nil)
+	next := map[string]string{"text": "ещё", "client_message_id": "42b8cf82-c82d-49a0-baad-31930f6d5aa9"}
+	callJSON(t, browser, secretURL, http.MethodPost, next, browserHeaders, 429, nil)
 	if renamed.Name != rename["name"] || !renamed.Private || renamed.ID != secret.ID {
 		t.Fatalf("unexpected renamed channel: %+v", renamed)
 	}
@@ -237,6 +251,9 @@ func TestChatAcrossReplicas(t *testing.T) {
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
 	callJSON(t, browser, editURL+"/members", http.MethodPost, grant, browserHeaders, 204, nil)
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
+	callJSON(t, native, secretURL, http.MethodPost, next, nativeHeaders, 201, nil)
+	callJSON(t, browser, editURL, http.MethodPatch, map[string]any{"name": renamed.Name, "slow_mode_seconds": 0}, browserHeaders, 200, nil)
+	callJSON(t, browser, secretURL, http.MethodPost, next, browserHeaders, 201, nil)
 	sendEvent(t, ctx, conn, subscribe)
 	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
 		t.Fatalf("subscription after joining: %+v", got)

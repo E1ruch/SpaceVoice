@@ -14,6 +14,8 @@ export type Channel = {
   kind: 'voice' | 'text'
   name: string
   private: boolean
+  topic?: string
+  slow_mode_seconds?: number
 }
 export type Message = {
   id: string
@@ -44,6 +46,10 @@ const errors: Record<string, string> = {
   invalid_channel: 'Проверьте тип и название канала (до 80 символов).',
   invalid_channel_members: 'Проверьте выбранных участников.',
   channel_member_unavailable: 'Доступ уже есть или участник недоступен.',
+  invalid_topic: 'Тема канала может содержать до 1024 символов.',
+  invalid_slow_mode: 'Проверьте интервал медленного режима.',
+  slow_mode:
+    'В канале включён медленный режим. Подождите перед отправкой следующего сообщения.',
   invalid_message: 'Введите сообщение длиной до 2000 символов.',
   body_too_large: 'Слишком большой объём данных.',
 }

@@ -21,10 +21,15 @@ import {
 } from '@hugeicons/core-free-icons'
 import './server-dialog.css'
 
+const sections = [
+  { value: 'overview', label: 'Обзор' },
+  { value: 'permissions', label: 'Права доступа' },
+] as const
+
 export const invite = 'Пригласить на сервер'
 export const create = 'Создать канал'
 export const add = 'Добавить сервер'
-export const rename = 'Переименовать канал'
+export const channelSettings = 'Настройки канала'
 export const grant = 'Выдать доступ'
 export type Dialog = { title: string; target?: Channel; kind?: Channel['kind'] }
 type Props = {
@@ -50,6 +55,7 @@ export function Dialogs({
   endSession,
 }: Props) {
   const modal = useRef<HTMLDialogElement>(null)
+  const [section, setSection] = useState<'overview' | 'permissions'>('overview')
   const [join, setJoin] = useState(false)
   const [serverName, setServerName] = useState('')
   const [code, setCode] = useState('')
@@ -110,7 +116,8 @@ export function Dialogs({
     else setError(explain(err))
     setBusy(false)
   }
-  const channelForm = title === create || title === rename || title === grant
+  const channelForm =
+    title === create || title === channelSettings || title === grant
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
     [invite]: 'Создать код',
@@ -141,11 +148,15 @@ export function Dialogs({
         saveChannel(channel, true)
         break
       }
-      case rename:
+      case channelSettings:
         saveChannel(
           await api<Channel>(
             'channels/' + target!.id,
-            { name: value('name') },
+            {
+              name: value('name'),
+              topic: data.get('topic'),
+              slow_mode_seconds: Number(data.get('slow_mode_seconds')),
+            },
             'PATCH',
           ),
           false,
@@ -197,13 +208,24 @@ export function Dialogs({
           }}
         />
       )}
+      {title === channelSettings && (
+        <GlassTabsBasic
+          label="Раздел настроек"
+          name="section"
+          options={sections}
+          glass={glass}
+          disabled={busy}
+          value={section}
+          onValueChange={setSection}
+        />
+      )}
       <form
         className={channelForm || title === add ? undefined : 'standardForm'}
         id={title === add ? 'add-server-form' : undefined}
         onSubmit={async (e) => {
           e.preventDefault()
           // The associated GlassActionButton handles both clicks and implicit Enter.
-          if (title === add || busy) return
+          if (title === add || busy || section === 'permissions') return
           setBusy(true)
           setError('')
           try {
@@ -215,7 +237,11 @@ export function Dialogs({
           }
         }}
       >
-        <fieldset disabled={busy}>
+        <fieldset
+          disabled={busy || section === 'permissions'}
+          className={section === 'permissions' ? 'invisible' : undefined}
+          inert={section === 'permissions'}
+        >
           {title === 'Профиль' && (
             <>
               <p>{user.display_name}</p>
@@ -377,12 +403,12 @@ export function Dialogs({
               error={error}
             />
           )}
-          {title === rename && target && (
+          {title === channelSettings && target && (
             <ChannelFields
-              mode="rename"
+              mode="channelSettings"
               glass={glass}
               busy={busy}
-              initialName={target.name}
+              channel={target}
               error={error}
             />
           )}

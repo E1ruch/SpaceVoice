@@ -91,7 +91,7 @@ test('Приглашение, приватный голосовой канал, 
     member_ids: ['0'],
   })
   await page.getByRole('button', { name: 'Дуэт', exact: true }).hover()
-  await page.getByLabel('Переименовать канал · Дуэт').click()
+  await page.getByLabel('Настройки канала · Дуэт').click()
   await page.getByLabel('Название канала').fill('Трио')
   await page.getByText('Сохранить').click()
   await page.getByRole('button', { name: 'Трио', exact: true }).hover()

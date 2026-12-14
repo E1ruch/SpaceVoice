@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import { HashtagIcon, VolumeHighIcon } from '@hugeicons/core-free-icons'
 import { DialogInput } from './DialogInput'
 import { GlassButton } from '@/components/liquid-glass'
+import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { GlassTabsBasic } from './components/glass-tabs-basic'
 import type { Channel, Member } from './api'
@@ -18,7 +19,7 @@ type ChannelFieldsProps = {
   error: string
 } & (
   | { mode: 'create'; initialKind: Channel['kind']; members: Member[] }
-  | { mode: 'rename'; initialName: string }
+  | { mode: 'channelSettings'; channel: Channel }
   | { mode: 'grant'; channelName: string; members: Member[] }
 )
 
@@ -26,7 +27,7 @@ export function ChannelFields(props: ChannelFieldsProps) {
   const { glass, busy, error } = props
   const grant = props.mode === 'grant'
   const [value, setValue] = useState(
-    props.mode === 'rename' ? props.initialName : '',
+    props.mode === 'channelSettings' ? props.channel.name : '',
   )
   const [kind, setKind] = useState<Channel['kind']>(
     props.mode === 'create' ? props.initialKind : 'text',
@@ -39,7 +40,7 @@ export function ChannelFields(props: ChannelFieldsProps) {
     : []
   const submit = {
     create: busy ? 'Создаём…' : 'Создать',
-    rename: busy ? 'Сохраняем…' : 'Сохранить',
+    channelSettings: busy ? 'Сохраняем…' : 'Сохранить',
     grant: busy ? 'Выдаём доступ…' : 'Выдать доступ',
   }[props.mode]
   const disabled =
@@ -85,6 +86,9 @@ export function ChannelFields(props: ChannelFieldsProps) {
           kind={kind}
           name={value}
         />
+      )}
+      {props.mode === 'channelSettings' && (
+        <ChannelOverview channel={props.channel} glass={glass} busy={busy} />
       )}
       {grant && (
         <div
@@ -229,5 +233,102 @@ function ChannelAccess({
         </div>
       )}
     </>
+  )
+}
+
+const intervals = [0, 5, 10, 15, 30]
+
+function ChannelOverview({
+  channel,
+  glass,
+  busy,
+}: {
+  channel: Channel
+  glass: boolean
+  busy: boolean
+}) {
+  const [topic, setTopic] = useState(channel.topic ?? '')
+  const [index, setIndex] = useState(
+    Math.max(0, intervals.indexOf(channel.slow_mode_seconds ?? 0)),
+  )
+  const seconds = intervals[index]
+  const current = seconds ? seconds + ' сек' : 'Выключен'
+  const slider = {
+    min: 0,
+    max: intervals.length - 1,
+    step: 1,
+    value: index,
+  }
+  return (
+    <div className="grid gap-5 text-sm" inert={busy}>
+      <div className="grid gap-2">
+        <div className="flex items-center justify-between">
+          <label className="font-medium" htmlFor="channel-topic">
+            Тема канала
+          </label>
+          <span className="text-xs tabular-nums text-neutral-400">
+            {[...topic].length} / 1024
+          </span>
+        </div>
+        <textarea
+          id="channel-topic"
+          className="h-24 w-full rounded-2xl bg-white/10 px-4 py-3 focus:ring-2 focus:ring-blue-400"
+          name="topic"
+          placeholder="О чём этот канал?"
+          value={topic}
+          onChange={(e) =>
+            setTopic([...e.target.value].slice(0, 1024).join(''))
+          }
+        />
+      </div>
+      {channel.kind === 'text' && (
+        <div className="relative grid gap-2">
+          <input type="hidden" name="slow_mode_seconds" value={seconds} />
+          <span
+            aria-live="polite"
+            className="absolute right-0 text-[13px] tabular-nums text-neutral-300"
+          >
+            {current}
+          </span>
+          {glass ? (
+            <RangeSlider
+              {...slider}
+              theme="dark"
+              label="Медленный режим"
+              showValue={false}
+              onChange={setIndex}
+            />
+          ) : (
+            <label className="grid gap-3 text-[13px] font-medium">
+              Медленный режим
+              <input
+                type="range"
+                {...slider}
+                aria-valuetext={current}
+                className="w-full accent-[#0A84FF]"
+                onChange={(e) => setIndex(e.target.valueAsNumber)}
+              />
+            </label>
+          )}
+          <div
+            className="flex justify-between text-xs tabular-nums text-neutral-400"
+            aria-hidden
+          >
+            {intervals.map((n) => (
+              <span
+                key={n}
+                className={seconds === n ? 'text-white' : undefined}
+              >
+                {n ? n + ' с' : 'Выкл.'}
+              </span>
+            ))}
+          </div>
+          <div className="mt-1 text-[13px] leading-5 text-neutral-400">
+            Каждый участник сможет отправлять одно сообщение за выбранный
+            интервал.
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

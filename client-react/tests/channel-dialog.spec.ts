@@ -99,19 +99,36 @@ test('Канал без других участников и фокус на н�
   await dialog.screenshot({ path: info.outputPath('focus.png') })
 })
 
-test('Переименование канала сохраняет только новое название', async ({
+test('Обзор сохраняет настройки канала и черновик при переключении вкладок', async ({
   page,
 }, info) => {
   const requests = await mockApi(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'новости', exact: true }).hover()
-  await page.getByLabel('Переименовать канал · новости').click()
-  const dialog = page.getByRole('dialog', { name: 'Переименовать канал' })
+  await page.getByLabel('Настройки канала · новости').click()
+  const dialog = page.getByRole('dialog', { name: 'Настройки канала' })
   const input = dialog.getByLabel('Название канала')
   const save = dialog.getByRole('button', { name: 'Сохранить' })
   await expect(input).toHaveValue('новости')
   await expect(dialog.getByRole('checkbox')).toHaveCount(0)
-  await expect(dialog.getByRole('radio')).toHaveCount(0)
+  await expect(dialog.getByRole('radio', { name: 'Обзор' })).toBeChecked()
+  const topic = dialog.getByLabel('Тема канала')
+  await topic.fill('🌍'.repeat(1025))
+  await expect(topic).toHaveValue('🌍'.repeat(1024))
+  await topic.fill('Важные новости')
+  const slider = dialog.getByRole('slider')
+  await expect(dialog.getByText('Выключен')).toBeVisible()
+  for (const seconds of [5, 10, 15, 30]) {
+    await slider.press('ArrowRight')
+    await expect(
+      dialog.getByText(seconds + ' сек', { exact: true }),
+    ).toBeVisible()
+  }
+  await dialog.getByRole('radio', { name: 'Права доступа' }).click()
+  await expect(save).toBeHidden()
+  await expect(topic).toBeHidden()
+  await dialog.getByRole('radio', { name: 'Обзор' }).click()
+  await expect(topic).toHaveValue('Важные новости')
   const rect = await dialog.boundingBox()
   await dialog.getByRole('button', { name: 'Очистить название' }).click()
   await expect(save).toBeDisabled()
@@ -119,7 +136,7 @@ test('Переименование канала сохраняет только 
   await expect(input).toHaveCSS('outline-style', 'none')
   expect(await dialog.boundingBox()).toEqual(rect)
   await dialog.screenshot({
-    path: info.outputPath('rename.png'),
+    path: info.outputPath('channelSettings.png'),
     animations: 'disabled',
   })
   await input.press('Enter')
@@ -128,6 +145,33 @@ test('Переименование канала сохраняет только 
     page.getByRole('button', { name: 'Объявления', exact: true }),
   ).toBeVisible()
   expect(requests.filter((r) => r.method === 'PATCH')).toEqual([
-    { path: 'channels/1', method: 'PATCH', body: { name: 'Объявления' } },
+    {
+      path: 'channels/1',
+      method: 'PATCH',
+      body: {
+        name: 'Объявления',
+        topic: 'Важные новости',
+        slow_mode_seconds: 30,
+      },
+    },
   ])
+})
+
+test('Настройки на узком экране без стекла', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 320, height: 720 })
+  await mockApi(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Навигация' }).click()
+  await page.getByRole('button', { name: 'новости', exact: true }).hover()
+  await page.getByLabel('Настройки канала · новости').click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeInViewport({ ratio: 1 })
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  )
+  await dialog.getByRole('slider').press('ArrowRight')
+  await expect(dialog.getByText('5 сек', { exact: true })).toBeVisible()
+  await dialog.getByRole('slider').press('Home')
+  await expect(dialog.getByText('Выключен')).toBeVisible()
 })

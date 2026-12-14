@@ -31,7 +31,7 @@ import {
   Dialogs,
   create,
   add,
-  rename,
+  channelSettings,
   grant,
   invite,
   type Dialog,
@@ -165,8 +165,10 @@ export function App({
                       UserAdd01Icon,
                       () => open(c.private ? grant : invite, c),
                     )}
-                    {action(rename + ' · ' + c.name, Settings02Icon, () =>
-                      open(rename, c),
+                    {action(
+                      channelSettings + ' · ' + c.name,
+                      Settings02Icon,
+                      () => open(channelSettings, c),
                     )}
                   </div>
                 )}

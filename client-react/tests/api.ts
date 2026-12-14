@@ -84,7 +84,7 @@ export async function mockApi(
     }
     if (method === 'PATCH') {
       const c = channels.find((c) => 'channels/' + c.id === path)!
-      c.name = body.name
+      Object.assign(c, body)
       return send(c)
     }
     if (path.endsWith('/members') && method === 'POST')

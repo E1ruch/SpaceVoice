@@ -8,8 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type space struct {
@@ -20,11 +22,13 @@ type space struct {
 }
 
 type channel struct {
-	ID      string `json:"id"`
-	SpaceID string `json:"space_id"`
-	Name    string `json:"name"`
-	Kind    string `json:"kind"`
-	Private bool   `json:"private"`
+	ID              string `json:"id"`
+	SpaceID         string `json:"space_id"`
+	Name            string `json:"name"`
+	Kind            string `json:"kind"`
+	Private         bool   `json:"private"`
+	Topic           string `json:"topic"`
+	SlowModeSeconds int    `json:"slow_mode_seconds"`
 }
 
 type member struct {
@@ -179,7 +183,7 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT c.id, c.space_id, c.name, c.kind, c.is_private
+		SELECT c.id, c.space_id, c.name, c.kind, c.is_private, c.topic, c.slow_mode_seconds
         FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
         WHERE c.space_id=$1 AND ($2::uuid IS NULL OR c.id>$2) AND m.user_id=$3 AND `+channelAccess+`
         ORDER BY c.id LIMIT 100`, id, after, current.User.ID)
@@ -352,13 +356,15 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current se
 	reply(w, http.StatusOK, map[string]string{"space_id": id})
 }
 
-func (s *Server) renameChannel(w http.ResponseWriter, r *http.Request, current session) {
+func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 	var input struct {
-		Name string `json:"name"`
+		Name            string  `json:"name"`
+		Topic           *string `json:"topic"`
+		SlowModeSeconds *int    `json:"slow_mode_seconds"`
 	}
 	if !readJSON(w, r, &input) {
 		return
@@ -368,15 +374,24 @@ func (s *Server) renameChannel(w http.ResponseWriter, r *http.Request, current s
 		fail(w, http.StatusBadRequest, "invalid_channel")
 		return
 	}
+	if input.Topic != nil && (utf8.RuneCountInString(*input.Topic) > 1024 || strings.ContainsRune(*input.Topic, 0)) {
+		fail(w, http.StatusBadRequest, "invalid_topic")
+		return
+	}
+	var pgErr *pgconn.PgError
 	var result channel
 	err := s.db.QueryRow(r.Context(), `
-		UPDATE server_channels c SET name=$3 FROM space_members m
+		UPDATE server_channels c SET name=$3,
+		    topic=COALESCE($4,c.topic), slow_mode_seconds=COALESCE($5,c.slow_mode_seconds)
+		FROM space_members m
 		WHERE c.id=$1 AND c.space_id=m.space_id AND m.user_id=$2 AND m.role='owner'
-		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private`, id, current.User.ID, name).
-		Scan(&result.ID, &result.SpaceID, &result.Name, &result.Kind, &result.Private)
+		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private,c.topic,c.slow_mode_seconds`, id, current.User.ID, name, input.Topic, input.SlowModeSeconds).
+		Scan(&result.ID, &result.SpaceID, &result.Name, &result.Kind, &result.Private, &result.Topic, &result.SlowModeSeconds)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		fail(w, http.StatusNotFound, "channel_not_found")
+	case errors.As(err, &pgErr) && pgErr.ConstraintName == "channel_slow_mode":
+		fail(w, http.StatusBadRequest, "invalid_slow_mode")
 	case conflict(err):
 		fail(w, http.StatusConflict, "channel_exists")
 	case err != nil:

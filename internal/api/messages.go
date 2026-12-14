@@ -112,6 +112,8 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, current s
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		fail(w, http.StatusNotFound, "channel_not_found")
+	case errors.Is(err, errSlowMode):
+		fail(w, http.StatusTooManyRequests, "slow_mode")
 	case errors.Is(err, errMessageIDReused):
 		fail(w, http.StatusConflict, "message_id_reused")
 	case err != nil:
@@ -127,6 +129,7 @@ type appendCommand struct {
 	ChannelID, AuthorID, ClientMessageID, Text string
 }
 
+var errSlowMode = errors.New("slow mode")
 var errMessageIDReused = errors.New("message id reused")
 
 // AppendMessage returns the committed message and whether this call created it.
@@ -139,10 +142,11 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	}
 	defer rollback(tx)
 	var lastSeq int64
+	var slowMode int
 	err = tx.QueryRow(ctx, `
-		SELECT c.last_seq FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		SELECT c.last_seq,c.slow_mode_seconds FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+` FOR UPDATE OF c`,
-		id, input.AuthorID).Scan(&lastSeq)
+		id, input.AuthorID).Scan(&lastSeq, &slowMode)
 	if err != nil {
 		return message{}, false, err
 	}
@@ -158,10 +162,23 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return message{}, false, err
 	}
+	// Check after deduplication while holding the channel lock across replicas.
+	if slowMode > 0 {
+		var limited bool
+		err = tx.QueryRow(ctx, `
+			SELECT EXISTS (SELECT 1 FROM messages WHERE channel_id=$1 AND author_id=$2
+			AND created_at > statement_timestamp() - make_interval(secs => $3))`, id, input.AuthorID, slowMode).Scan(&limited)
+		if err != nil {
+			return message{}, false, err
+		}
+		if limited {
+			return message{}, false, errSlowMode
+		}
+	}
 	nextSeq := lastSeq + 1
 	created, err := readMessage(tx.QueryRow(ctx, `
-		INSERT INTO messages (channel_id, author_id, seq, client_message_id, body)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+messageColumns,
+		INSERT INTO messages (channel_id, author_id, seq, client_message_id, body, created_at)
+		VALUES ($1, $2, $3, $4, $5, statement_timestamp()) RETURNING `+messageColumns,
 		id, input.AuthorID, nextSeq, input.ClientMessageID, input.Text))
 	if err == nil {
 		_, err = tx.Exec(ctx, "UPDATE server_channels SET last_seq=$2 WHERE id=$1", id, nextSeq)
