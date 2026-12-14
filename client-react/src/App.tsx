@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowDown01Icon,
@@ -68,8 +68,13 @@ export function App({
 }) {
   const { glass, toggle, reason } = useGlass()
   const client = useQueryClient()
-  const [selected, setSelected] = useState('')
-  const [channelsBySpace, setChannels] = useState<Record<string, string>>({})
+  const [link] = useState(() => new URLSearchParams(location.search))
+  const [selected, setSelected] = useState(link.get('space') ?? '')
+  const [channelsBySpace, setChannels] = useState<Record<string, string>>(
+    () => ({
+      [link.get('space') ?? '']: link.get('channel') ?? '',
+    }),
+  )
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [navigation, setNavigation] = useState(false)
   const [members, setMembers] = useState(false)
@@ -92,6 +97,14 @@ export function App({
   const text = channels.data?.filter((c) => c.kind === 'text') ?? []
   const channel =
     text.find((c) => c.id === channelsBySpace[space?.id ?? '']) ?? text[0]
+  const linkedVoice = channels.data?.find(
+    (c) => c.kind === 'voice' && c.id === channelsBySpace[c.space_id],
+  )
+  const revealVoice = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return
+    if (window.matchMedia('(max-width: 739px)').matches) setNavigation(true)
+    button.scrollIntoView({ block: 'nearest' })
+  }, [])
   function open(title: string, target?: Channel, kind?: Channel['kind']) {
     setDialog({ title, target, kind })
   }
@@ -145,6 +158,8 @@ export function App({
               <div className="channelRow" key={c.id}>
                 <button
                   className="channel"
+                  ref={c.id === linkedVoice?.id ? revealVoice : undefined}
+                  data-linked={c.id === linkedVoice?.id || undefined}
                   title={c.name}
                   aria-current={c.id === channel?.id}
                   onClick={() => select(c)}
@@ -405,6 +420,20 @@ export function App({
           selectSpace={(id) => {
             selectSpace(id)
             void spaces.refetch()
+          }}
+          removeChannel={(c) => {
+            const key = [user.id, 'spaces/' + c.space_id + '/channels']
+            void client.cancelQueries({ queryKey: key })
+            client.setQueryData<Channel[]>(key, (old = []) =>
+              old.filter((item) => item.id !== c.id),
+            )
+            setDrafts((prev) => {
+              const next = { ...prev }
+              delete next[c.id]
+              return next
+            })
+            if (channel?.id === c.id) setQuery('')
+            void channels.refetch()
           }}
           saveChannel={(c, created) => {
             const key = [user.id, 'spaces/' + c.space_id + '/channels']

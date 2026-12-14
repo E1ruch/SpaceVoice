@@ -252,6 +252,26 @@ func TestChatAcrossReplicas(t *testing.T) {
 	callJSON(t, browser, editURL+"/members", http.MethodPost, grant, browserHeaders, 204, nil)
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
 	callJSON(t, native, secretURL, http.MethodPost, next, nativeHeaders, 201, nil)
+	callJSON(t, native, editURL+"/copy", http.MethodPost, nil, nativeHeaders, 404, nil)
+	for _, suffix := range []string{" (копия)", " (копия 2)"} {
+		var copied channel
+		callJSON(t, browser, editURL+"/copy", http.MethodPost, nil, browserHeaders, 201, &copied)
+		if copied.ID == secret.ID || copied.Name != renamed.Name+suffix || copied.Topic != topic || copied.SlowModeSeconds != 30 || !copied.Private {
+			t.Fatal("incorrect channel copy")
+		}
+		copyURL := first + "/v1/channels/" + copied.ID
+		var copiedMessages []message
+		callJSON(t, native, copyURL+"/messages", http.MethodGet, nil, nativeHeaders, 200, &copiedMessages)
+		if len(copiedMessages) != 0 {
+			t.Fatal("copied history")
+		}
+		callJSON(t, native, copyURL+"/messages", http.MethodPost, msg, nativeHeaders, 201, nil)
+		callJSON(t, native, copyURL, http.MethodDelete, nil, nativeHeaders, 404, nil)
+		if suffix == " (копия 2)" {
+			callJSON(t, browser, copyURL, http.MethodDelete, nil, browserHeaders, 204, nil)
+			callJSON(t, native, copyURL+"/messages", http.MethodGet, nil, nativeHeaders, 404, nil)
+		}
+	}
 	callJSON(t, browser, editURL, http.MethodPatch, map[string]any{"name": renamed.Name, "slow_mode_seconds": 0}, browserHeaders, 200, nil)
 	callJSON(t, browser, secretURL, http.MethodPost, next, browserHeaders, 201, nil)
 	sendEvent(t, ctx, conn, subscribe)

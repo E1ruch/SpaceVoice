@@ -82,6 +82,18 @@ export async function mockApi(
       channels.push({ ...body, id: '6', space_id: 'a' })
       return send(channels.at(-1), 201)
     }
+    if (path.endsWith('/copy') && method === 'POST') {
+      const c = channels.find((c) => 'channels/' + c.id + '/copy' === path)!
+      const copy = { ...c, id: 'copy', name: c.name + ' (копия)' }
+      channels.push(copy)
+      return send(copy, 201)
+    }
+    if (method === 'DELETE') {
+      const index = channels.findIndex((c) => 'channels/' + c.id === path)
+      if (index < 0) return send({ error: 'channel_not_found' }, 404)
+      channels.splice(index, 1)
+      return route.fulfill({ status: 204 })
+    }
     if (method === 'PATCH') {
       const c = channels.find((c) => 'channels/' + c.id === path)!
       Object.assign(c, body)

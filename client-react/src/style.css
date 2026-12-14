@@ -820,3 +820,6 @@ ol[aria-label='Переписка'] {
 .connection button:hover {
   background: var(--sv-selected);
 }
+.channel[data-linked] {
+  background: var(--sv-selected);
+}

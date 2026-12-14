@@ -107,6 +107,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/spaces/{id}/channels", s.request(s.authenticated(s.createChannel)))
 	mux.HandleFunc("POST /v1/spaces/{id}/invites", s.request(s.authenticated(s.createInvite)))
 	mux.HandleFunc("POST /v1/invites/accept", s.request(s.authenticated(s.acceptInvite)))
+	mux.HandleFunc("POST /v1/channels/{id}/copy", s.request(s.authenticated(s.copyChannel)))
+	mux.HandleFunc("DELETE /v1/channels/{id}", s.request(s.authenticated(s.deleteChannel)))
 	mux.HandleFunc("PATCH /v1/channels/{id}", s.request(s.authenticated(s.updateChannel)))
 	mux.HandleFunc("POST /v1/channels/{id}/members", s.request(s.authenticated(s.addChannelMember)))
 	mux.HandleFunc("GET /v1/channels/{id}/messages", s.request(s.authenticated(s.listMessages)))

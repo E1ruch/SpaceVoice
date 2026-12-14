@@ -11,6 +11,7 @@ import {
 import { thumbnail } from './logo'
 import { GlassActionButton } from '@/components/liquid-glass'
 import { DialogInput } from './DialogInput'
+import { GlassMenuBasic } from './components/glass-menu-basic'
 import { ChannelFields } from './ChannelFields'
 import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -40,6 +41,7 @@ type Props = {
   members: Member[]
   close: () => void
   selectSpace: (id: string) => void
+  removeChannel: (channel: Channel) => void
   saveChannel: (channel: Channel, created: boolean) => void
   endSession: () => void
 }
@@ -51,9 +53,14 @@ export function Dialogs({
   members,
   close,
   selectSpace,
+  removeChannel,
   saveChannel,
   endSession,
 }: Props) {
+  const confirmation = useRef<HTMLDialogElement>(null)
+  const [copyError, setCopyError] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [shareLink, setShareLink] = useState('')
   const modal = useRef<HTMLDialogElement>(null)
   const [section, setSection] = useState<'overview' | 'permissions'>('overview')
   const [join, setJoin] = useState(false)
@@ -123,6 +130,49 @@ export function Dialogs({
     [invite]: 'Создать код',
     Профиль: 'Выйти',
   }
+  async function channelAction(channel: Channel, action: 'copy' | 'delete') {
+    const path = 'channels/' + channel.id
+    setBusy(true)
+    setCopyError('')
+    try {
+      if (action === 'copy') {
+        saveChannel(await api<Channel>(path + '/copy', {}), true)
+      } else {
+        await api(path, undefined, 'DELETE')
+        removeChannel(channel)
+      }
+      close()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'invalid_session')
+        endSession()
+      else if (action === 'delete') setDeleteError(explain(err))
+      else setCopyError(explain(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function shareChannel(channel: Channel) {
+    const url = new URL('/', location.origin)
+    url.searchParams.set('space', channel.space_id)
+    url.searchParams.set('channel', channel.id)
+    setCopyError('')
+    setShareLink('')
+    setNotice('')
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: channel.name, url: url.href })
+        return
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url.href)
+      setNotice('Ссылка на канал скопирована.')
+    } catch {
+      setShareLink(url.href)
+    }
+  }
   async function submit(data: FormData) {
     const value = (key: string) => String(data.get(key) ?? '').trim()
     switch (title) {
@@ -180,10 +230,26 @@ export function Dialogs({
       onCancel={(e) => {
         if (busy) e.preventDefault()
       }}
-      onClose={close}
+      onClose={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
     >
       <div className="line">
-        <b id="dialog-title">{title}</b>
+        <b id="dialog-title" className="mr-auto">
+          {title}
+        </b>
+        {title === channelSettings && target && (
+          <GlassMenuBasic
+            glass={glass}
+            disabled={busy}
+            copy={() => channelAction(target, 'copy')}
+            remove={() => {
+              setCopyError('')
+              confirmation.current?.showModal()
+            }}
+            share={() => shareChannel(target)}
+          />
+        )}
         <button
           type="button"
           className="tool"
@@ -194,6 +260,59 @@ export function Dialogs({
           <HugeiconsIcon icon={Cancel01Icon} size={19} aria-hidden />
         </button>
       </div>
+      {title === channelSettings && target && (
+        <>
+          <dialog
+            ref={confirmation}
+            className="serverDialog"
+            aria-labelledby="delete-title"
+            onCancel={(event) => {
+              if (busy) event.preventDefault()
+            }}
+            onClose={() => setDeleteError('')}
+          >
+            <b id="delete-title" className="text-xl">
+              Удалить канал?
+            </b>
+            <p className="my-4 wrap-anywhere">
+              Канал «{target.name}»
+              {target.kind === 'text'
+                ? ' и все сообщения в нём будут удалены'
+                : ' будет удалён'}{' '}
+              без возможности восстановления.
+            </p>
+            {deleteError && <p role="alert">{deleteError}</p>}
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                className="h-11 flex-1 rounded-full bg-white/10"
+                disabled={busy}
+                onClick={() => confirmation.current?.close()}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                className="h-11 flex-1 rounded-full bg-red-600 font-semibold"
+                disabled={busy}
+                onClick={() => channelAction(target, 'delete')}
+              >
+                Удалить
+              </button>
+            </div>
+          </dialog>
+          {copyError && <div role="alert">{copyError}</div>}
+          {shareLink && (
+            <input
+              className="mt-3 w-full rounded-xl bg-white/10 p-3"
+              aria-label="Ссылка на канал"
+              readOnly
+              value={shareLink}
+              onFocus={(e) => e.target.select()}
+            />
+          )}
+        </>
+      )}
       {title === add && (
         <GlassTabsBasic
           label="Способ добавления сервера"
@@ -426,7 +545,7 @@ export function Dialogs({
             <p>Эта функция пока недоступна.</p>
           )}
           {!channelForm && error && <p role="alert">{error}</p>}
-          {notice && <p role="status">{notice}</p>}
+
           {title !== add && buttons[title] && !result && !notice && (
             <button type="submit" disabled={busy}>
               {busy ? 'Подождите…' : buttons[title]}
@@ -434,6 +553,7 @@ export function Dialogs({
           )}
         </fieldset>
       </form>
+      {notice && <p role="status">{notice}</p>}
       {title === add && (
         <div className="mt-6 flex justify-center">
           <GlassActionButton
