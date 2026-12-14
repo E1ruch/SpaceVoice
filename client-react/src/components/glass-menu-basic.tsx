@@ -41,7 +41,7 @@ export function GlassMenuBasic({
     <>
       <Item onSelect={copy} className={row}>
         <HugeiconsIcon icon={Copy01Icon} size={16} aria-hidden />
-        Копировать
+        Дублировать
       </Item>
       <Item onSelect={share} className={row}>
         <HugeiconsIcon icon={Share08Icon} size={16} aria-hidden />

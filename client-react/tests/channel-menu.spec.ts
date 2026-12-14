@@ -28,11 +28,11 @@ for (const glass of [true, false]) {
       const trigger = page.getByRole('button', { name: 'Действия с каналом' })
       await trigger.click()
       const item = (name: string) => page.getByRole('menuitem', { name })
-      await expect(item('Копировать')).toBeVisible()
+      await expect(item('Дублировать')).toBeVisible()
       const menu = page.getByRole('menu')
       await expect(menu.getByRole('separator')).toBeVisible()
       await expect(menu.getByRole('menuitem')).toHaveText([
-        'Копировать',
+        'Дублировать',
         'Поделиться',
         'Удалить',
       ])
@@ -48,7 +48,7 @@ for (const glass of [true, false]) {
       await expect(page.getByText('Ссылка на канал скопирована.')).toBeVisible()
       const link = await page.evaluate(() => sessionStorage.getItem('link'))
       await trigger.click()
-      await item('Копировать').click()
+      await item('Дублировать').click()
       await expect(
         page.getByRole('heading', { name: 'новости (копия)' }),
       ).toBeVisible()
