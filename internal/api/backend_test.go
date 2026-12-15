@@ -43,7 +43,7 @@ func watch(t *testing.T, h *eventHub, id string) (context.Context, <-chan event)
 		t.Fatal("subscription rejected")
 	}
 	t.Cleanup(func() { cancel(); h.remove(s) })
-	h.subscribe(s, id)
+	h.subscribe(s, id, h.accessVersion())
 	<-s.out
 	return ctx, s.out
 }

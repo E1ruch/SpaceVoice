@@ -1,0 +1,89 @@
+package api
+
+import (
+	"net/http"
+	"testing"
+)
+
+func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, auth, other http.Header, userID string) {
+	t.Helper()
+	var group space
+	callJSON(t, owner, server+"/v1/spaces", "POST", map[string]string{"name": "Настройки"}, auth, 201, &group)
+	url := server + "/v1/spaces/" + group.ID
+	do := func(method, path string, input any, status int, out any) {
+		t.Helper()
+		callJSON(t, owner, url+path, method, input, auth, status, out)
+	}
+	patch := map[string]any{"name": "Звезда", "description": "Описание", "logo": testLogo(t, 96)}
+	do("PATCH", "", patch, 200, &group)
+	if group.Description != "Описание" || len(group.Logo) == 0 {
+		t.Fatal(group.Name)
+	}
+	delete(patch, "logo")
+	var updated space
+	do("PATCH", "", patch, 200, &updated)
+	if len(updated.Logo) == 0 {
+		t.Fatal("lost logo")
+	}
+	patch["logo"] = ""
+	var cleared space
+	do("PATCH", "", patch, 200, &cleared)
+	if len(cleared.Logo) != 0 {
+		t.Fatal("failed to remove logo")
+	}
+	var inv map[string]string
+	join := func(status int) {
+		t.Helper()
+		callJSON(t, guest, server+"/v1/invites/accept", "POST", map[string]string{"code": inv["code"]}, other, status, nil)
+	}
+	do("POST", "/invites", nil, 201, &inv)
+	var active []activeInvite
+	do("GET", "/invites", nil, 200, &active)
+	if len(active) != 1 || active[0].ID != inv["id"] {
+		t.Fatal(active)
+	}
+	do("DELETE", "/invites/"+inv["id"], nil, 204, nil)
+	join(404)
+	do("POST", "/invites", nil, 201, &inv)
+	join(200)
+	callJSON(t, guest, url, "PATCH", patch, other, 403, nil)
+	callJSON(t, guest, url, "DELETE", patch, other, 403, nil)
+	callJSON(t, guest, url+"/roles", "GET", nil, other, 403, nil)
+	var role spaceRole
+	do("POST", "/roles", spaceRole{Name: "Читатель"}, 201, &role)
+	do("POST", "/roles", spaceRole{Name: "читатель"}, 409, nil)
+	do("PATCH", "/members/"+userID, map[string]string{"role_id": role.ID}, 204, nil)
+	var channels []channel
+	do("GET", "/channels", nil, 200, &channels)
+	var chat, voice string
+	for _, c := range channels {
+		path := server + "/v1/channels/" + c.ID
+		if c.Kind == "text" {
+			chat = path + "/messages"
+		} else {
+			voice = path + "/voice-token"
+		}
+	}
+	msg := map[string]string{"client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9", "text": "Привет"}
+	callJSON(t, guest, chat, "POST", msg, other, 403, nil)
+	callJSON(t, guest, voice, "POST", nil, other, 403, nil)
+	do("PATCH", "/roles/"+role.ID, spaceRole{Name: "Автор", CanSend: true}, 200, nil)
+	callJSON(t, guest, chat, "POST", msg, other, 201, nil)
+	do("DELETE", "/roles/"+role.ID, nil, 204, nil)
+	callJSON(t, guest, voice, "POST", nil, other, 200, nil)
+	do("POST", "/bans/"+userID, nil, 204, nil)
+	callJSON(t, guest, chat, "GET", nil, other, 404, nil)
+	do("POST", "/invites", nil, 201, &inv)
+	join(403)
+	var bans []bannedMember
+	do("GET", "/bans", nil, 200, &bans)
+	if len(bans) != 1 || bans[0].ID != userID {
+		t.Fatal(bans)
+	}
+	do("DELETE", "/bans/"+userID, nil, 204, nil)
+	join(200)
+	do("DELETE", "/members/"+userID, nil, 204, nil)
+	do("DELETE", "", map[string]string{"name": "неверно"}, 409, nil)
+	do("DELETE", "", map[string]string{"name": "Звезда"}, 204, nil)
+	do("GET", "/channels", nil, 404, nil)
+}

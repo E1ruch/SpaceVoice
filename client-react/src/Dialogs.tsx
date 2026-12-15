@@ -8,18 +8,14 @@ import {
   type Space,
   type User,
 } from './api'
-import { thumbnail } from './logo'
+import { LogoField, useLogoField } from './LogoField'
 import { GlassActionButton } from '@/components/liquid-glass'
 import { DialogInput } from './DialogInput'
 import { GlassMenuBasic } from './components/glass-menu-basic'
 import { ChannelFields } from './ChannelFields'
 import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
-import {
-  Cancel01Icon,
-  Delete02Icon,
-  ImageAdd01Icon,
-} from '@hugeicons/core-free-icons'
+import { Cancel01Icon } from '@hugeicons/core-free-icons'
 import './server-dialog.css'
 
 const sections = [
@@ -70,10 +66,8 @@ export function Dialogs({
   const addedId = useRef('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [logo, setLogo] = useState<string>()
-  const fileInput = useRef<HTMLInputElement>(null)
-  const [logoError, setLogoError] = useState('')
-  const [processing, setProcessing] = useState(false)
+  const logoField = useLogoField()
+  const { logo, processing, logoError } = logoField
   const [result, setResult] = useState<{ code: string; expires_at: string }>()
   const [notice, setNotice] = useState('')
   const candidates = members.filter((m) => m.role === 'member')
@@ -206,6 +200,12 @@ export function Dialogs({
               name: value('name'),
               topic: data.get('topic'),
               slow_mode_seconds: Number(data.get('slow_mode_seconds')),
+              permissions: data.has('privacy')
+                ? {
+                    private: value('privacy') === 'true',
+                    member_ids: data.getAll('member'),
+                  }
+                : undefined,
             },
             'PATCH',
           ),
@@ -344,7 +344,7 @@ export function Dialogs({
         onSubmit={async (e) => {
           e.preventDefault()
           // The associated GlassActionButton handles both clicks and implicit Enter.
-          if (title === add || busy || section === 'permissions') return
+          if (title === add || busy) return
           setBusy(true)
           setError('')
           try {
@@ -356,11 +356,7 @@ export function Dialogs({
           }
         }}
       >
-        <fieldset
-          disabled={busy || section === 'permissions'}
-          className={section === 'permissions' ? 'invisible' : undefined}
-          inert={section === 'permissions'}
-        >
+        <fieldset disabled={busy}>
           {title === 'Профиль' && (
             <>
               <p>{user.display_name}</p>
@@ -382,83 +378,7 @@ export function Dialogs({
                   onValueChange={setServerName}
                   placeholder="Например, Орбита"
                 />
-                <div className="logoRow">
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    hidden
-                    aria-label="Файл логотипа"
-                    accept="image/png,image/jpeg"
-                    disabled={processing || join}
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0]
-                      setLogo(undefined)
-                      setLogoError('')
-                      if (!file) return
-                      setProcessing(true)
-                      try {
-                        setLogo(await thumbnail(file))
-                      } catch (err) {
-                        setLogoError(
-                          err instanceof Error
-                            ? err.message
-                            : 'Ошибка логотипа',
-                        )
-                      } finally {
-                        setProcessing(false)
-                      }
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="chooseLogo"
-                    disabled={processing || join}
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    <span className="logoTile">
-                      {logo ? (
-                        <img
-                          alt="Логотип сервера"
-                          src={'data:image/png;base64,' + logo}
-                        />
-                      ) : (
-                        <HugeiconsIcon
-                          icon={ImageAdd01Icon}
-                          size={23}
-                          aria-hidden
-                        />
-                      )}
-                    </span>
-                    <span>
-                      {processing
-                        ? 'Загрузка…'
-                        : logo
-                          ? 'Изменить логотип'
-                          : 'Добавить логотип'}
-                      <span className="hint">PNG или JPEG до 5 МБ</span>
-                    </span>
-                  </button>
-                  {(logo || logoError) && (
-                    <button
-                      type="button"
-                      className="removeLogo"
-                      aria-label="Убрать логотип"
-                      title="Убрать логотип"
-                      onClick={() => {
-                        setLogo(undefined)
-                        setLogoError('')
-                        if (fileInput.current) fileInput.current.value = ''
-                      }}
-                    >
-                      <HugeiconsIcon
-                        icon={Delete02Icon}
-                        size={18}
-                        aria-hidden
-                      />
-                    </button>
-                  )}
-                </div>
-                {logoError && <p role="alert">{logoError}</p>}
+                <LogoField {...logoField} disabled={join} />
               </div>
               <div className="serverPane" hidden={!join}>
                 <DialogInput
@@ -525,6 +445,8 @@ export function Dialogs({
           {title === channelSettings && target && (
             <ChannelFields
               mode="channelSettings"
+              user={user}
+              permissions={section === 'permissions'}
               glass={glass}
               busy={busy}
               channel={target}

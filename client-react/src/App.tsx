@@ -16,6 +16,7 @@ import {
   Layers01Icon,
   LockKeyIcon,
 } from '@hugeicons/core-free-icons'
+import { ServerSettings, serverSettings } from './ServerSettings'
 import { Header, Search, ServerMenu, useGlass } from './glass'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -132,7 +133,11 @@ export function App({
   const actions = [
     { label: invite, icon: icon(UserAdd01Icon), run: () => open(invite) },
     { label: create, icon: icon(Add01Icon), run: () => open(create) },
-    { label: 'Настройки сервера', icon: icon(Settings02Icon) },
+    {
+      label: serverSettings,
+      icon: icon(Settings02Icon),
+      run: () => open(serverSettings),
+    },
     { label: 'Создать категорию', icon: icon(Layers01Icon) },
   ]
   function group(label: string, kind: Channel['kind']) {
@@ -408,7 +413,31 @@ export function App({
           )}
         </div>
       )}
-      {dialog && (
+      {dialog?.title === serverSettings && space && owner && (
+        <ServerSettings
+          key={space.id}
+          space={space}
+          glass={glass}
+          user={user}
+          endSession={endSession}
+          close={() => setDialog(undefined)}
+          onDeleted={() => {
+            setDialog(undefined)
+            selectSpace('')
+            setDrafts((prev) => {
+              const next = { ...prev }
+              for (const c of channels.data ?? []) delete next[c.id]
+              return next
+            })
+            void client.cancelQueries({ queryKey: [user.id, 'spaces'] })
+            client.setQueryData<Space[]>([user.id, 'spaces'], (old = []) =>
+              old.filter((s) => s.id !== space.id),
+            )
+            void spaces.refetch()
+          }}
+        />
+      )}
+      {dialog && dialog.title !== serverSettings && (
         <Dialogs
           glass={glass}
           dialog={dialog}

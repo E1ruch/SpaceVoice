@@ -30,11 +30,12 @@ type subscriber struct {
 }
 
 type eventHub struct {
-	mu        sync.Mutex
-	healthy   bool
-	count     int
-	bySession map[string]map[*subscriber]struct{}
-	byChannel map[string]map[*subscriber]struct{}
+	mu                 sync.Mutex
+	healthy            bool
+	permissionsVersion uint64
+	count              int
+	bySession          map[string]map[*subscriber]struct{}
+	byChannel          map[string]map[*subscriber]struct{}
 }
 
 func (h *eventHub) ready() bool {
@@ -96,9 +97,19 @@ func (h *eventHub) detach(client *subscriber) {
 	client.channelID = ""
 }
 
-func (h *eventHub) subscribe(client *subscriber, id string) {
+func (h *eventHub) accessVersion() uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.permissionsVersion
+}
+
+func (h *eventHub) subscribe(client *subscriber, id string, version uint64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	// Recheck if a permissions change raced the database lookup.
+	if version != h.permissionsVersion {
+		return false
+	}
 	h.detach(client)
 	if h.byChannel[id] == nil {
 		h.byChannel[id] = make(map[*subscriber]struct{})
@@ -106,6 +117,7 @@ func (h *eventHub) subscribe(client *subscriber, id string) {
 	client.channelID = id
 	h.byChannel[id][client] = struct{}{}
 	offer(client, event{Type: "subscribed", ChannelID: id})
+	return true
 }
 
 func (h *eventHub) hasSubscribers(channelID string) bool {
@@ -220,7 +232,14 @@ func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *s
 			continue
 		}
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := s.canAccessChannel(check, request.ChannelID, userID, "text")
+		var err error
+		for {
+			version := s.hub.accessVersion()
+			err = s.canAccessChannel(check, request.ChannelID, userID, "text")
+			if err != nil || s.hub.subscribe(client, request.ChannelID, version) {
+				break
+			}
+		}
 		cancel()
 		if errors.Is(err, pgx.ErrNoRows) {
 			offer(client, event{Type: "error", ChannelID: request.ChannelID, Error: "channel_not_found"})
@@ -229,7 +248,6 @@ func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *s
 		if err != nil {
 			return
 		}
-		s.hub.subscribe(client, request.ChannelID)
 	}
 }
 
@@ -314,6 +332,11 @@ func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
 		switch kind {
 		case "session":
 			s.hub.revoke(payload)
+		case "permissions":
+			s.hub.mu.Lock()
+			s.hub.permissionsVersion++
+			s.hub.mu.Unlock()
+			s.hub.disconnectChannel(payload)
 		case "message":
 			channelID, messageID, ok := strings.Cut(payload, ":")
 			if !ok || !validUUID(channelID) || !validUUID(messageID) || !s.hub.hasSubscribers(channelID) {

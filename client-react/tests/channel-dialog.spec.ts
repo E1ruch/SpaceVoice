@@ -125,7 +125,10 @@ test('Обзор сохраняет настройки канала и черн�
     ).toBeVisible()
   }
   await dialog.getByRole('radio', { name: 'Права доступа' }).click()
-  await expect(save).toBeHidden()
+  await expect(save).toBeVisible()
+  await expect(
+    dialog.getByRole('switch', { name: 'Приватный канал' }),
+  ).not.toBeChecked()
   await expect(topic).toBeHidden()
   await dialog.getByRole('radio', { name: 'Обзор' }).click()
   await expect(topic).toHaveValue('Важные новости')

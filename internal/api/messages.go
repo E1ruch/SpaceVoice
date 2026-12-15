@@ -52,8 +52,12 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, current se
 		fail(w, http.StatusBadRequest, "invalid_cursor")
 		return
 	}
-	sql := "SELECT " + messageColumns + " FROM messages WHERE channel_id=$1"
-	args := []any{id}
+	// Read history and check membership against the same snapshot in case
+	// access changed after requireChannel.
+	sql := "SELECT " + messageColumns + ` FROM messages WHERE channel_id=$1 AND EXISTS (
+		SELECT 1 FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND ` + channelAccess + ")"
+	args := []any{id, current.User.ID}
 	if after != "" || before != "" {
 		cursorText := after
 		if before != "" {
@@ -66,9 +70,9 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, current se
 		}
 		args = append(args, cursor)
 		if after != "" {
-			sql += " AND seq > $2"
+			sql += " AND seq > $3"
 		} else {
-			sql += " AND seq < $2"
+			sql += " AND seq < $3"
 		}
 	}
 	if after != "" {
@@ -112,6 +116,8 @@ func (s *Server) createMessage(w http.ResponseWriter, r *http.Request, current s
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		fail(w, http.StatusNotFound, "channel_not_found")
+	case errors.Is(err, errSendDenied):
+		fail(w, http.StatusForbidden, "send_denied")
 	case errors.Is(err, errSlowMode):
 		fail(w, http.StatusTooManyRequests, "slow_mode")
 	case errors.Is(err, errMessageIDReused):
@@ -129,6 +135,7 @@ type appendCommand struct {
 	ChannelID, AuthorID, ClientMessageID, Text string
 }
 
+var errSendDenied = errors.New("role cannot send messages")
 var errSlowMode = errors.New("slow mode")
 var errMessageIDReused = errors.New("message id reused")
 
@@ -143,10 +150,13 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	defer rollback(tx)
 	var lastSeq int64
 	var slowMode int
+	var canSend bool
 	err = tx.QueryRow(ctx, `
-		SELECT c.last_seq,c.slow_mode_seconds FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		SELECT c.last_seq,c.slow_mode_seconds,COALESCE(sr.can_send,true)
+		FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		LEFT JOIN space_roles sr ON sr.space_id=m.space_id AND sr.id=m.role_id
 		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+` FOR UPDATE OF c`,
-		id, input.AuthorID).Scan(&lastSeq, &slowMode)
+		id, input.AuthorID).Scan(&lastSeq, &slowMode, &canSend)
 	if err != nil {
 		return message{}, false, err
 	}
@@ -161,6 +171,9 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return message{}, false, err
+	}
+	if !canSend {
+		return message{}, false, errSendDenied
 	}
 	// Check after deduplication while holding the channel lock across replicas.
 	if slowMode > 0 {

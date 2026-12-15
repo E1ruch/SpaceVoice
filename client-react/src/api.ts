@@ -6,8 +6,10 @@ export type Space = {
   name: string
   role: 'owner' | 'member'
   logo?: string
+  description?: string
 }
-export type Member = Pick<User, 'id' | 'display_name'> & Pick<Space, 'role'>
+export type Member = Pick<User, 'id' | 'display_name'> &
+  Pick<Space, 'role'> & { role_id?: string }
 export type Channel = {
   id: string
   space_id: string
@@ -39,6 +41,15 @@ const errors: Record<string, string> = {
   invalid_logo: 'Не удалось обработать логотип.',
   invite_not_found: 'Код неверный, уже использован или истёк.',
   already_member: 'Вы уже на этом сервере.',
+  invalid_description: 'Описание должно содержать до 1024 символов.',
+  invalid_role: 'Выберите другое название роли длиной до 40 символов.',
+  role_exists: 'Роль с таким названием уже есть.',
+  setting_not_found: 'Запись больше недоступна. Откройте настройки заново.',
+  confirmation_mismatch:
+    'Название сервера изменилось. Откройте настройки заново.',
+  space_banned: 'Вам заблокирован доступ к этому серверу.',
+  send_denied: 'Ваша роль не позволяет отправлять сообщения.',
+  voice_denied: 'Ваша роль не позволяет подключаться к голосовым каналам.',
   owner_required: 'Это действие доступно только владельцу.',
   space_not_found: 'Сервер недоступен.',
   channel_not_found: 'Канал недоступен.',

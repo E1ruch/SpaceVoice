@@ -1,10 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 type roomGrant struct {
@@ -24,7 +26,25 @@ type liveKitClaims struct {
 
 func (s *Server) voiceToken(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireChannel(w, r, id, current.User.ID, "voice") {
+	if !ok {
+		return
+	}
+	var canVoice bool
+	err := s.db.QueryRow(r.Context(), `
+		SELECT COALESCE(sr.can_voice,true) FROM server_channels c
+		JOIN space_members m ON m.space_id=c.space_id
+		LEFT JOIN space_roles sr ON sr.space_id=m.space_id AND sr.id=m.role_id
+		WHERE c.id=$1 AND m.user_id=$2 AND c.kind='voice' AND `+channelAccess, id, current.User.ID).Scan(&canVoice)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, http.StatusNotFound, "channel_not_found")
+		return
+	}
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	if !canVoice {
+		fail(w, http.StatusForbidden, "voice_denied")
 		return
 	}
 	if s.config.LiveKitURL == "" {

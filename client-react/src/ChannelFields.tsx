@@ -6,7 +6,8 @@ import { GlassButton } from '@/components/liquid-glass'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
 import { GlassTabsBasic } from './components/glass-tabs-basic'
-import type { Channel, Member } from './api'
+import { ChannelPermissions } from './ChannelPermissions'
+import type { Channel, Member, User } from './api'
 
 const kinds = [
   { value: 'text', label: 'Текстовый' },
@@ -19,12 +20,18 @@ type ChannelFieldsProps = {
   error: string
 } & (
   | { mode: 'create'; initialKind: Channel['kind']; members: Member[] }
-  | { mode: 'channelSettings'; channel: Channel }
+  | {
+      mode: 'channelSettings'
+      channel: Channel
+      user: User
+      permissions: boolean
+    }
   | { mode: 'grant'; channelName: string; members: Member[] }
 )
 
 export function ChannelFields(props: ChannelFieldsProps) {
   const { glass, busy, error } = props
+  const permissions = props.mode === 'channelSettings' && props.permissions
   const grant = props.mode === 'grant'
   const [value, setValue] = useState(
     props.mode === 'channelSettings' ? props.channel.name : '',
@@ -65,18 +72,56 @@ export function ChannelFields(props: ChannelFieldsProps) {
           onValueChange={setKind}
         />
       )}
-      <div className="my-5">
-        <DialogInput
-          glass={glass}
-          label={label}
-          name={grant ? 'query' : 'name'}
-          value={value}
-          placeholder={grant ? 'Поиск по имени' : 'Название'}
-          maxLength={grant ? undefined : 80}
-          required={!grant}
-          clearLabel={grant ? 'Очистить поиск' : 'Очистить название'}
-          onValueChange={changeValue}
-        />
+      <div className={props.mode === 'channelSettings' ? 'grid' : undefined}>
+        <div
+          className={
+            props.mode === 'channelSettings'
+              ? 'col-start-1 row-start-1 min-w-0'
+              : undefined
+          }
+          style={permissions ? { visibility: 'hidden' } : undefined}
+          inert={permissions}
+        >
+          <div className="my-5">
+            <DialogInput
+              glass={glass}
+              label={label}
+              name={grant ? 'query' : 'name'}
+              value={value}
+              placeholder={grant ? 'Поиск по имени' : 'Название'}
+              maxLength={grant ? undefined : 80}
+              required={!grant}
+              clearLabel={grant ? 'Очистить поиск' : 'Очистить название'}
+              onValueChange={changeValue}
+            />
+          </div>
+          {props.mode === 'channelSettings' && (
+            <ChannelOverview
+              channel={props.channel}
+              glass={glass}
+              busy={busy}
+            />
+          )}
+        </div>
+        {props.mode === 'channelSettings' && (
+          <div
+            className="col-start-1 row-start-1 min-w-0"
+            hidden={!permissions}
+          >
+            <ChannelPermissions
+              user={props.user}
+              channel={props.channel}
+              active={permissions}
+              glass={glass}
+              busy={busy}
+            />
+            {!value.trim() && (
+              <div role="alert">
+                Укажите название канала на вкладке «Обзор».
+              </div>
+            )}
+          </div>
+        )}
       </div>
       {props.mode === 'create' && (
         <ChannelAccess
@@ -86,9 +131,6 @@ export function ChannelFields(props: ChannelFieldsProps) {
           kind={kind}
           name={value}
         />
-      )}
-      {props.mode === 'channelSettings' && (
-        <ChannelOverview channel={props.channel} glass={glass} busy={busy} />
       )}
       {grant && (
         <div

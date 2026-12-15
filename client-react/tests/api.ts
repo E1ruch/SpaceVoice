@@ -27,6 +27,7 @@ export async function mockApi(
     name,
     kind: i === 5 ? 'voice' : 'text',
     private: i === 4,
+    member_ids: i === 4 ? ['0'] : [],
   }))
   const history = messages.map(([author, time, text], seq) => ({
     id: String(seq),
@@ -94,9 +95,16 @@ export async function mockApi(
       channels.splice(index, 1)
       return route.fulfill({ status: 204 })
     }
+    if (path.endsWith('/permissions')) {
+      const c = channels.find(
+        (c) => 'channels/' + c.id + '/permissions' === path,
+      )!
+      return send({ private: c.private, member_ids: c.member_ids })
+    }
     if (method === 'PATCH') {
       const c = channels.find((c) => 'channels/' + c.id === path)!
-      Object.assign(c, body)
+      const { permissions, ...rest } = body
+      Object.assign(c, rest, permissions)
       return send(c)
     }
     if (path.endsWith('/members') && method === 'POST')

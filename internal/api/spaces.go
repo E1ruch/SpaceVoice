@@ -15,10 +15,11 @@ import (
 )
 
 type space struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
-	Logo []byte `json:"logo,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Logo        []byte `json:"logo,omitempty"`
+	Description string `json:"description"`
 }
 
 type channel struct {
@@ -35,6 +36,7 @@ type member struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
+	RoleID      string `json:"role_id,omitempty"`
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -97,7 +99,7 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT s.id, s.name, m.role, s.logo FROM space_members m JOIN spaces s ON s.id=m.space_id
+		SELECT s.id, s.name, m.role, s.logo, s.description FROM space_members m JOIN spaces s ON s.id=m.space_id
 		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
 		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
 	if err != nil {
@@ -209,7 +211,7 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT u.id, u.display_name, m.role FROM space_members m JOIN users u ON u.id=m.user_id
+		SELECT u.id, u.display_name, m.role, COALESCE(m.role_id::text,'') FROM space_members m JOIN users u ON u.id=m.user_id
 		WHERE m.space_id=$1 AND ($2::uuid IS NULL OR m.user_id>$2)
 		ORDER BY m.user_id LIMIT 100`, id, after)
 	if err != nil {
@@ -296,15 +298,16 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, current se
 		fail(w, http.StatusInternalServerError, "internal_error")
 		return
 	}
+	var inviteID string
 	var expires time.Time
 	err = s.db.QueryRow(r.Context(), `
 		INSERT INTO invites (token_hash, space_id, created_by) VALUES ($1, $2, $3)
-		RETURNING expires_at`, sum, id, current.User.ID).Scan(&expires)
+		RETURNING id,expires_at`, sum, id, current.User.ID).Scan(&inviteID, &expires)
 	if err != nil {
 		s.databaseError(w, r, err)
 		return
 	}
-	reply(w, http.StatusCreated, map[string]any{"code": token, "expires_at": expires.UTC()})
+	reply(w, http.StatusCreated, map[string]any{"id": inviteID, "code": token, "expires_at": expires.UTC()})
 }
 
 func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current session) {
@@ -326,10 +329,18 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current se
 		return
 	}
 	defer rollback(tx)
+	// Lock the space before the invite, in the same order as server deletion.
+	// Any membership failure rolls back the claim on this single-use code.
 	var id string
 	err = tx.QueryRow(ctx, `
-		SELECT space_id FROM invites WHERE token_hash=$1 AND used_at IS NULL
-		AND revoked_at IS NULL AND expires_at > now() FOR UPDATE`, sum).Scan(&id)
+		SELECT s.id FROM spaces s JOIN invites i ON i.space_id=s.id
+		WHERE i.token_hash=$1 AND i.used_at IS NULL AND i.revoked_at IS NULL
+		AND i.expires_at>now() FOR SHARE OF s`, sum).Scan(&id)
+	if err == nil {
+		err = tx.QueryRow(ctx, `
+		UPDATE invites SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL
+		AND revoked_at IS NULL AND expires_at>now() RETURNING space_id`, sum).Scan(&id)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, http.StatusNotFound, "invite_not_found")
 		return
@@ -338,13 +349,19 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current se
 		s.databaseError(w, r, err)
 		return
 	}
-	tag, err := tx.Exec(ctx, "INSERT INTO space_members VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", id, current.User.ID)
+	var banned bool
+	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM space_bans WHERE space_id=$1 AND user_id=$2)", id, current.User.ID).Scan(&banned); err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	if banned {
+		fail(w, http.StatusForbidden, "space_banned")
+		return
+	}
+	tag, err := tx.Exec(ctx, "INSERT INTO space_members (space_id,user_id,role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", id, current.User.ID)
 	if err == nil && tag.RowsAffected() == 0 {
 		fail(w, http.StatusConflict, "already_member")
 		return
-	}
-	if err == nil {
-		_, err = tx.Exec(ctx, "UPDATE invites SET used_at=now() WHERE token_hash=$1", sum)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -356,6 +373,35 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current se
 	reply(w, http.StatusOK, map[string]string{"space_id": id})
 }
 
+type channelPermissions struct {
+	Private   bool     `json:"private"`
+	MemberIDs []string `json:"member_ids"`
+}
+
+func (s *Server) channelPermissions(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var permissions channelPermissions
+	err := s.db.QueryRow(r.Context(), `
+		SELECT c.is_private, ARRAY(
+			SELECT m.user_id::text FROM space_members m
+			WHERE m.space_id=c.space_id AND m.role='member' AND c.is_private AND `+channelAccess+`
+			ORDER BY m.user_id)
+		FROM server_channels c JOIN space_members owner ON owner.space_id=c.space_id
+		WHERE c.id=$1 AND owner.user_id=$2 AND owner.role='owner'`, id, current.User.ID).
+		Scan(&permissions.Private, &permissions.MemberIDs)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		fail(w, http.StatusNotFound, "channel_not_found")
+	case err != nil:
+		s.databaseError(w, r, err)
+	default:
+		reply(w, http.StatusOK, permissions)
+	}
+}
+
 func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -365,8 +411,12 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current s
 		Name            string  `json:"name"`
 		Topic           *string `json:"topic"`
 		SlowModeSeconds *int    `json:"slow_mode_seconds"`
+		Permissions     *struct {
+			Private   *bool    `json:"private"`
+			MemberIDs []string `json:"member_ids"`
+		} `json:"permissions"`
 	}
-	if !readJSON(w, r, &input) {
+	if !readJSONLimit(w, r, &input, 1<<20) {
 		return
 	}
 	name := strings.TrimSpace(input.Name)
@@ -378,15 +428,58 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current s
 		fail(w, http.StatusBadRequest, "invalid_topic")
 		return
 	}
+	var private *bool
+	if access := input.Permissions; access != nil {
+		if access.Private == nil || access.MemberIDs == nil || (!*access.Private && len(access.MemberIDs) > 0) {
+			fail(w, http.StatusBadRequest, "invalid_channel_members")
+			return
+		}
+		for _, memberID := range access.MemberIDs {
+			if !validUUID(memberID) {
+				fail(w, http.StatusBadRequest, "invalid_channel_members")
+				return
+			}
+		}
+		private = access.Private
+	}
+	ctx := r.Context()
+	tx, err := begin(ctx, s.db)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	defer rollback(tx)
 	var pgErr *pgconn.PgError
 	var result channel
-	err := s.db.QueryRow(r.Context(), `
+	err = tx.QueryRow(ctx, `
 		UPDATE server_channels c SET name=$3,
-		    topic=COALESCE($4,c.topic), slow_mode_seconds=COALESCE($5,c.slow_mode_seconds)
+		    topic=COALESCE($4,c.topic), slow_mode_seconds=COALESCE($5,c.slow_mode_seconds),
+		    is_private=COALESCE($6,c.is_private),
+		    allow_members=CASE WHEN $6::boolean IS NULL THEN c.allow_members ELSE false END
 		FROM space_members m
 		WHERE c.id=$1 AND c.space_id=m.space_id AND m.user_id=$2 AND m.role='owner'
-		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private,c.topic,c.slow_mode_seconds`, id, current.User.ID, name, input.Topic, input.SlowModeSeconds).
+		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private,c.topic,c.slow_mode_seconds`, id, current.User.ID, name, input.Topic, input.SlowModeSeconds, private).
 		Scan(&result.ID, &result.SpaceID, &result.Name, &result.Kind, &result.Private, &result.Topic, &result.SlowModeSeconds)
+	if access := input.Permissions; err == nil && access != nil {
+		_, err = tx.Exec(ctx, "DELETE FROM channel_members WHERE channel_id=$1", id)
+		if err == nil && len(access.MemberIDs) > 0 {
+			tag, insertErr := tx.Exec(ctx, `
+				INSERT INTO channel_members (channel_id,user_id)
+				SELECT $1,user_id FROM space_members
+				WHERE space_id=$2 AND role='member' AND user_id=ANY($3::uuid[])`, id, result.SpaceID, access.MemberIDs)
+			err = insertErr
+			if err == nil && tag.RowsAffected() != int64(len(access.MemberIDs)) {
+				fail(w, http.StatusBadRequest, "invalid_channel_members")
+				return
+			}
+		}
+		if err == nil && result.Kind == "text" {
+			_, err = tx.Exec(ctx, "SELECT pg_notify('spacevoice_events', $1)", "permissions:"+id)
+		}
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		fail(w, http.StatusNotFound, "channel_not_found")
@@ -421,7 +514,7 @@ func (s *Server) addChannelMember(w http.ResponseWriter, r *http.Request, curren
 		SELECT c.id, target.user_id FROM server_channels c
 		JOIN space_members m ON m.space_id=c.space_id AND m.user_id=$2 AND m.role='owner'
 		JOIN space_members target ON target.space_id=c.space_id AND target.user_id=$3 AND target.role='member'
-		WHERE c.id=$1 AND c.is_private AND NOT c.allow_members
+		WHERE c.id=$1 AND c.is_private AND NOT c.allow_members FOR UPDATE OF c
 		ON CONFLICT DO NOTHING`, id, current.User.ID, input.MemberID)
 	switch {
 	case err != nil:

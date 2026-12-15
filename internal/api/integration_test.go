@@ -132,6 +132,7 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if len(spaces) != 1 || len(group.Logo) == 0 || !bytes.Equal(spaces[0].Logo, group.Logo) {
 		t.Fatal("logo not preserved across replicas")
 	}
+	testSpaceSettings(t, first, browser, native, browserHeaders, nativeHeaders, member.User.ID)
 	var channels []channel
 	spaceURL := first + "/v1/spaces/" + group.ID
 	callJSON(t, browser, spaceURL+"/channels", http.MethodGet, nil, browserHeaders, http.StatusOK, &channels)
@@ -274,6 +275,60 @@ func TestChatAcrossReplicas(t *testing.T) {
 	}
 	callJSON(t, browser, editURL, http.MethodPatch, map[string]any{"name": renamed.Name, "slow_mode_seconds": 0}, browserHeaders, 200, nil)
 	callJSON(t, browser, secretURL, http.MethodPost, next, browserHeaders, 201, nil)
+	roleURL := first + "/v1/channels/" + byRole.ID
+	var permissions channelPermissions
+	callJSON(t, browser, roleURL+"/permissions", http.MethodGet, nil, browserHeaders, 200, &permissions)
+	if !permissions.Private || !slices.Equal(permissions.MemberIDs, []string{member.User.ID}) {
+		t.Fatal("role-based access missing")
+	}
+	voiceAccess := map[string]any{"name": byRole.Name, "permissions": channelPermissions{Private: true, MemberIDs: []string{}}}
+	callJSON(t, browser, roleURL, http.MethodPatch, voiceAccess, browserHeaders, 200, nil)
+	callJSON(t, native, roleURL+"/voice-token", http.MethodPost, nil, nativeHeaders, 404, nil)
+	voiceAccess["permissions"] = permissions
+	callJSON(t, browser, roleURL, http.MethodPatch, voiceAccess, browserHeaders, 200, nil)
+	callJSON(t, native, roleURL+"/voice-token", http.MethodPost, nil, nativeHeaders, 200, nil)
+
+	callJSON(t, native, editURL+"/permissions", http.MethodGet, nil, nativeHeaders, 404, nil)
+	callJSON(t, browser, editURL+"/permissions", http.MethodGet, nil, browserHeaders, 200, &permissions)
+	if !permissions.Private || !slices.Equal(permissions.MemberIDs, []string{member.User.ID}) {
+		t.Fatalf("missing granted member: %+v", permissions)
+	}
+	access := map[string]any{"name": renamed.Name, "permissions": channelPermissions{Private: true, MemberIDs: []string{}}}
+	callJSON(t, native, editURL, http.MethodPatch, access, nativeHeaders, 404, nil)
+	watch, _, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{HTTPHeader: nativeHeaders})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.CloseNow()
+	sendEvent(t, ctx, watch, event{Type: "subscribe", ChannelID: secret.ID})
+	if got := takeEvent(t, ctx, watch); got.Type != "subscribed" {
+		t.Fatal(got)
+	}
+	callJSON(t, browser, editURL, http.MethodPatch, access, browserHeaders, 200, nil)
+	wait, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if _, _, err := watch.Read(wait); err == nil || wait.Err() != nil {
+		t.Fatal("subscription survived revocation", err)
+	}
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
+	callJSON(t, native, secretURL, http.MethodPost, msg, nativeHeaders, 404, nil)
+	callJSON(t, browser, secretURL, http.MethodGet, nil, browserHeaders, 200, nil)
+	access["permissions"] = permissions
+	callJSON(t, browser, editURL, http.MethodPatch, access, browserHeaders, 200, nil)
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
+	access["permissions"] = channelPermissions{Private: true, MemberIDs: []string{"00000000-0000-4000-8000-000000000000"}}
+	callJSON(t, browser, editURL, http.MethodPatch, access, browserHeaders, 400, nil)
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
+	access["permissions"] = channelPermissions{MemberIDs: []string{}}
+	callJSON(t, browser, editURL, http.MethodPatch, access, browserHeaders, 200, &renamed)
+	if renamed.Private {
+		t.Fatal("channel still private")
+	}
+	callJSON(t, browser, editURL+"/permissions", http.MethodGet, nil, browserHeaders, 200, &permissions)
+	if permissions.Private || len(permissions.MemberIDs) != 0 {
+		t.Fatal("public channel retained member grants")
+	}
+	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
 	sendEvent(t, ctx, conn, subscribe)
 	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
 		t.Fatalf("subscription after joining: %+v", got)

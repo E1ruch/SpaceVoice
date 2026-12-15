@@ -39,12 +39,12 @@ export function GlassTabsBasic<Mode extends string>({
       ) : (
         <div className="serverTabs" role="radiogroup" aria-label={label}>
           {options.map((option) => (
-            <label key={option.value}>
+            <label key={option.value} className="relative">
               <input
                 type="radio"
                 value={option.value}
                 name={name}
-                className="sr-only"
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
                 checked={value === option.value}
                 onChange={() => onValueChange(option.value)}
               />
