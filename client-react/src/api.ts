@@ -9,7 +9,7 @@ export type Space = {
   description?: string
 }
 export type Member = Pick<User, 'id' | 'display_name'> &
-  Pick<Space, 'role'> & { role_id?: string }
+  Pick<Space, 'role'> & { role_ids?: string[]; color?: string }
 export type Channel = {
   id: string
   space_id: string

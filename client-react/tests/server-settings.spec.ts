@@ -14,8 +14,18 @@ for (const width of [1100, 320]) {
     }
     const roles: Record<string, unknown>[] = []
     const members = [
-      { id: '4', display_name: 'Саша', role: 'owner', role_id: '' },
-      { id: '1', display_name: 'Алина Белова', role: 'member', role_id: '' },
+      {
+        id: '4',
+        display_name: 'Саша',
+        role: 'owner',
+        role_ids: [] as string[],
+      },
+      {
+        id: '1',
+        display_name: 'Алина Белова',
+        role: 'member',
+        role_ids: [] as string[],
+      },
     ]
     const bans: typeof members = []
     const invites: { id: string; expires_at: string }[] = []
@@ -33,12 +43,14 @@ for (const width of [1100, 320]) {
       if (path === '/a' && method === 'DELETE') {
         expect(body).toEqual({ name: 'Луна' })
         deleted = true
-      } else if (path === '/a/roles') {
+      } else if (path === '/a/roles/defaults')
+        return send({ can_send: true, can_voice: true })
+      else if (path === '/a/roles') {
         if (method === 'GET') return send(roles)
         roles.push({ ...body, id: 'r' })
         return send(roles[0])
       } else if (path === '/a/members') return send(members)
-      else if (path === '/a/members/1') members[1].role_id = body.role_id
+      else if (path === '/a/members/1') members[1].role_ids = body.role_ids
       else if (path === '/a/bans') return send(bans)
       else if (path === '/a/bans/1') {
         if (method === 'POST') bans.push(members.pop()!)
@@ -67,7 +79,7 @@ for (const width of [1100, 320]) {
         .getByRole('button', { name, exact: true })
     await open()
     await expect(d).toBeInViewport({ ratio: 1 })
-    if (width > 620) expect((await d.boundingBox())!.width).toBe(620)
+    if (width > 620) expect((await d.boundingBox())!.width).toBe(800)
     expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     )
@@ -77,14 +89,18 @@ for (const width of [1100, 320]) {
     await tab('Роли').click()
     await button('Создать роль').click()
     await d.getByLabel('Название роли').fill('Читатель')
-    await d.getByRole('checkbox', { name: 'Отправлять сообщения' }).click()
+    await d
+      .getByRole('radiogroup', { name: 'Отправлять сообщения' })
+      .getByRole('radio', { name: 'Запретить' })
+      .click()
     await button('Сохранить').click()
     await expect(d.getByText('Читатель', { exact: true })).toBeVisible()
     expect(roles[0]).toMatchObject({ name: 'Читатель', can_send: false })
     await tab('Участники').click()
     await d.getByRole('searchbox').fill('белова')
-    await d.getByRole('combobox').selectOption('r')
-    await expect(d.getByRole('combobox')).toHaveValue('r')
+    await d.getByText('Участник', { exact: true }).click()
+    await d.getByRole('checkbox', { name: 'Читатель' }).click()
+    await expect(d.getByRole('checkbox', { name: 'Читатель' })).toBeChecked()
     await button('Заблокировать').click()
     await button('Заблокировать').click()
     await expect(d.getByText('Никого не нашли')).toBeVisible()

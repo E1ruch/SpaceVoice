@@ -404,7 +404,7 @@ export function App({
                 <div className="person" key={m.id}>
                   <Avatar name={m.display_name} />
                   <div>
-                    {m.display_name}
+                    <span style={{ color: m.color }}>{m.display_name}</span>
                     {m.role === 'owner' && <div className="hint">Владелец</div>}
                   </div>
                 </div>

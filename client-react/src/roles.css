@@ -1,0 +1,319 @@
+.rolePane {
+  --count-width: 108px;
+  --action-width: 78px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.rolePane h3,
+.roleEditor h3 {
+  font-size: 21px;
+  margin-bottom: 4px;
+}
+.rolePane p,
+.roleEditor p {
+  line-height: 1.5;
+}
+.defaultRole {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  border-radius: 18px;
+  background: #ffffff09;
+  border: 1px solid #ffffff14;
+  padding: 15px;
+  text-align: left;
+}
+.defaultRole:hover {
+  background: #ffffff10;
+}
+.defaultRole > svg {
+  margin-left: auto;
+  color: var(--sv-secondary);
+  flex: none;
+}
+.defaultRole small {
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  display: block;
+  color: var(--sv-secondary);
+  margin-top: 3px;
+}
+.everyoneIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  background: #ffffff0b;
+  color: #c5c6cf;
+  border-radius: 50%;
+}
+.roleTools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  margin-top: 3px;
+}
+.roleTools > button {
+  white-space: nowrap;
+}
+.roleTools + p {
+  margin-top: -6px;
+}
+.roleHeader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--count-width) var(--action-width);
+  padding: 0 3px 11px;
+  border-bottom: 1px solid #ffffff19;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.roleHeader > span {
+  text-align: center;
+  font-weight: 600;
+}
+.roleRows {
+  margin-top: -16px;
+  max-height: min(310px, 38dvh);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.roleEntry {
+  border-bottom: 1px solid #ffffff12;
+}
+.roleRow {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) var(--count-width) repeat(
+      2,
+      calc(var(--action-width) / 2)
+    );
+  align-items: center;
+  justify-items: center;
+  min-height: 56px;
+  padding: 3px;
+  transition: background 0.12s;
+}
+.roleRow:hover {
+  background: #202023;
+}
+.roleRow .tool {
+  background: #ffffff09;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+.roleRow[data-dragging] {
+  background: #168aff21;
+}
+.roleRow[data-drop='before'] {
+  box-shadow: inset 0 2px #399cff;
+}
+.roleRow[data-drop='after'] {
+  box-shadow: inset 0 -2px #399cff;
+}
+.roleGrip {
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  height: 38px;
+  width: 100%;
+  touch-action: none;
+  color: #a6a6af;
+}
+.roleGrip:active {
+  cursor: grabbing;
+}
+.roleGrip:disabled {
+  opacity: 0.25;
+}
+.roleName,
+.roleCount {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+.roleName {
+  width: 100%;
+  padding-left: 5px;
+  text-align: left;
+  min-width: 0;
+}
+.roleName b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+.roleName span {
+  display: flex;
+  flex: none;
+}
+.roleCount {
+  padding: 0 10px;
+  color: var(--sv-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.roleCount:hover,
+.roleCount[aria-expanded='true'] {
+  color: white;
+  background: #ffffff0b;
+  border-radius: 18px;
+}
+.roleMembers,
+.memberRoles {
+  padding: 8px 14px;
+  background: #ffffff08;
+  border-radius: 14px;
+  margin: 4px 0 12px;
+  overflow-wrap: anywhere;
+}
+.memberRoles {
+  width: fit-content;
+  max-width: 100%;
+  font-size: 13px;
+}
+.memberRoles summary {
+  cursor: pointer;
+  color: var(--sv-secondary);
+}
+.roleMembers label,
+.memberRoles label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 34px;
+}
+.roleMembers input,
+.memberRoles input {
+  accent-color: #0a84ff;
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.roleEmpty {
+  padding: 30px 12px;
+  text-align: center;
+}
+.roleColors {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.roleColors button,
+.roleColors input {
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+  border-radius: 50%;
+}
+.roleColors button[aria-pressed='true'] {
+  outline: 1.5px solid white;
+  outline-offset: 2px;
+}
+.roleColors input {
+  background: conic-gradient(#ef5350, #ffee58, #5f9, #42a5f5, #b166fe, #ef5350);
+  padding: 3px;
+}
+.roleColors input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.roleColors input::-webkit-color-swatch {
+  border: 1px solid #17171a;
+  border-radius: 50%;
+}
+.roleColors span {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.roleEditor .serverModes {
+  margin-top: 7px;
+}
+.roleEditor .serverTabs [role='radio'],
+.roleEditor .serverTabs label {
+  font-size: 13px;
+  padding-inline: 3px;
+}
+@media (max-width: 740px) {
+  .rolePane {
+    --count-width: 84px;
+    --action-width: 72px;
+  }
+  .roleHeader {
+    font-size: 12px;
+  }
+}
+@media (max-width: 480px) {
+  .rolePane {
+    --count-width: 46px;
+    --action-width: 66px;
+    gap: 12px;
+  }
+  .roleTools {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .roleTools > button {
+    width: 100%;
+  }
+  .roleHeader span {
+    justify-self: center;
+  }
+  .roleHeader {
+    grid-template-columns: 1fr auto;
+  }
+  .roleRows {
+    margin-top: -12px;
+  }
+  .roleRow {
+    padding-inline: 0;
+    grid-template-columns: 18px minmax(0, 1fr) var(--count-width) repeat(
+        2,
+        33px
+      );
+  }
+  .roleName {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .roleName svg {
+    width: 16px;
+  }
+  .roleCount {
+    gap: 3px;
+    padding: 0 3px;
+  }
+  .roleEditor .serverTabs [role='radio'],
+  .roleEditor .serverTabs label {
+    font-size: 11px;
+    padding-inline: 0;
+  }
+  .roleEditor .settingsPrimary {
+    min-width: 0;
+  }
+  .defaultRole {
+    gap: 8px;
+    padding: 11px;
+  }
+  .defaultRole small {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .roleName b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .rolePane .roleHeader {
+    grid-template-columns: minmax(0, 1fr) 98px 40px;
+  }
+}

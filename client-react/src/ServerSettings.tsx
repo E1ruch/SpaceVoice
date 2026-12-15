@@ -9,11 +9,16 @@ import {
   SecurityCheckIcon,
   Delete02Icon,
   Cancel01Icon,
-  PencilEdit02Icon,
   Add01Icon,
 } from '@hugeicons/core-free-icons'
 import { GlassButton } from '@/components/liquid-glass'
-import { Checkbox } from '@/components/liquid-glass/controls/Checkbox'
+import {
+  RoleList,
+  RoleEditor,
+  MemberRoles,
+  type Role,
+  type Permissions,
+} from './Roles'
 import {
   api,
   ApiError,
@@ -38,7 +43,6 @@ const pages = [
   ['Удалить сервер', Delete02Icon],
 ] as const
 type Page = (typeof pages)[number][0]
-type Role = { id: string; name: string; can_send: boolean; can_voice: boolean }
 type Invite = { id: string; expires_at: string }
 type Ban = Pick<User, 'id' | 'display_name'>
 type Action = { label: string; description: string; run: () => Promise<void> }
@@ -112,6 +116,7 @@ export function ServerSettings({
   const [confirmation, setConfirmation] = useState('')
   const [action, setAction] = useState<Action>()
   const [filter, setFilter] = useState('')
+  const [roleSearch, setRoleSearch] = useState('')
   const [editRole, setEditing] = useState<Role>()
   const [newInvite, setNewInvite] = useState<Invite & { code: string }>()
   const path = 'spaces/' + space.id
@@ -120,6 +125,12 @@ export function ServerSettings({
     path + '/roles',
     page === 'Роли' || page === 'Участники',
   )
+  const defaults = useQuery({
+    queryKey: [path + '/roles/defaults'],
+    enabled: page === 'Роли',
+    queryFn: ({ signal }) =>
+      api<Permissions>(path + '/roles/defaults', undefined, 'GET', signal),
+  })
   const invites = useSettingsList<Invite>(
     path + '/invites',
     page === 'Приглашения',
@@ -129,7 +140,7 @@ export function ServerSettings({
     page === 'Участники'
       ? [members, roles]
       : page === 'Роли'
-        ? [roles]
+        ? [roles, members, defaults]
         : page === 'Приглашения'
           ? [invites]
           : page === 'Модерация'
@@ -204,9 +215,18 @@ export function ServerSettings({
     members.data?.filter((m) =>
       m.display_name.toLowerCase().includes(filter.trim().toLowerCase()),
     ) ?? []
-  const createRole = () =>
-    setEditing({ id: '', name: '', can_send: true, can_voice: true })
-
+  function assign(member: Member, role: string, checked: boolean) {
+    const ids = new Set(member.role_ids)
+    if (checked) ids.add(role)
+    else ids.delete(role)
+    return run(async () => {
+      await api(path + '/members/' + member.id, { role_ids: [...ids] }, 'PATCH')
+      await members.refetch()
+    })
+  }
+  async function refreshRoles() {
+    await Promise.all([roles.refetch(), members.refetch()])
+  }
   function renderPage() {
     switch (page) {
       case 'Обзор':
@@ -283,34 +303,17 @@ export function ServerSettings({
             <div key={m.id} className="settingsPerson">
               <Avatar name={m.display_name} />
               <div className="min-w-0 flex-1 wrap-anywhere">
-                <b>{m.display_name}</b>
+                <b style={{ color: m.color }}>{m.display_name}</b>
                 {m.role === 'owner' ? (
                   <p>Владелец</p>
                 ) : (
                   <>
-                    <select
-                      aria-label={'Роль · ' + m.display_name}
-                      value={m.role_id ?? ''}
-                      disabled={busy}
-                      onChange={(e) => {
-                        const role_id = e.target.value
-                        void run(async () => {
-                          await api(
-                            path + '/members/' + m.id,
-                            { role_id },
-                            'PATCH',
-                          )
-                          await members.refetch()
-                        })
-                      }}
-                    >
-                      <option value="">Участник</option>
-                      {roles.data?.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                        </option>
-                      ))}
-                    </select>
+                    <MemberRoles
+                      roles={roles.data ?? []}
+                      member={m}
+                      busy={busy}
+                      assign={assign}
+                    />
                     <div className="flex flex-wrap gap-x-4 text-xs">
                       <button disabled={busy} onClick={() => remove(m, false)}>
                         Исключить
@@ -339,8 +342,8 @@ export function ServerSettings({
         <RoleEditor
           glass={glass}
           busy={busy}
-          editRole={editRole}
-          changeRole={setEditing}
+          role={editRole}
+          change={setEditing}
           cancel={() => {
             setEditing(undefined)
             setError('')
@@ -348,75 +351,66 @@ export function ServerSettings({
           save={() =>
             run(async () => {
               const { id, ...body } = editRole
-              await api(
-                path + '/roles' + (id ? '/' + id : ''),
-                body,
-                id ? 'PATCH' : 'POST',
-              )
-              await roles.refetch()
+              if (id === 'defaults') {
+                await api(
+                  path + '/roles/defaults',
+                  { can_send: body.can_send, can_voice: body.can_voice },
+                  'PATCH',
+                )
+                await defaults.refetch()
+              } else {
+                await api(
+                  path + '/roles' + (id ? '/' + id : ''),
+                  body,
+                  id ? 'PATCH' : 'POST',
+                )
+                await refreshRoles()
+                setRoleSearch('')
+              }
               setEditing(undefined)
             })
           }
         />
       )
     return (
-      <div className="settingsStack">
-        <div className="settingsRow">
-          <h3>Роли</h3>
-          <button className="settingsLink" onClick={createRole}>
-            {icon(Add01Icon, 16)}Создать роль
-          </button>
-        </div>
-        <div className="settingsList">
-          <div className="settingsRow">
-            <b>Владелец</b>
-            <span>Все права</span>
-          </div>
-          <div className="settingsRow">
-            <b>Участник</b>
-            <span>Чат и голос</span>
-          </div>
-          {roles.data?.map((r) => (
-            <div className="settingsRow" key={r.id}>
-              <div className="flex-1 wrap-anywhere">
-                <b>{r.name}</b>
-                <p>
-                  {[r.can_send && 'Чат', r.can_voice && 'Голос']
-                    .filter(Boolean)
-                    .join(' · ') || 'Только чтение'}
-                </p>
-              </div>
-              <button
-                className="tool"
-                aria-label={'Изменить роль · ' + r.name}
-                onClick={() => setEditing(r)}
-              >
-                {icon(PencilEdit02Icon)}
-              </button>
-              <button
-                className="tool danger"
-                aria-label={'Удалить роль · ' + r.name}
-                onClick={() =>
-                  setAction({
-                    label: 'Удалить роль',
-                    description:
-                      'Участники с ролью «' +
-                      r.name +
-                      '» получат стандартную роль «Участник».',
-                    run: async () => {
-                      await api(path + '/roles/' + r.id, undefined, 'DELETE')
-                      await Promise.all([roles.refetch(), members.refetch()])
-                    },
-                  })
-                }
-              >
-                {icon(Delete02Icon)}
-              </button>
-            </div>
-          ))}
-        </div>
-        <p>Назначить роль можно в разделе «Участники».</p>
-      </div>
+      <RoleList
+        glass={glass}
+        busy={busy}
+        roles={roles.data ?? []}
+        members={members.data ?? []}
+        defaults={defaults.data!}
+        edit={setEditing}
+        search={roleSearch}
+        setSearch={setRoleSearch}
+        assign={assign}
+        reorder={(role_ids) =>
+          run(async () => {
+            await api(path + '/roles/order', { role_ids }, 'PUT')
+            await refreshRoles()
+          })
+        }
+        duplicate={(body) =>
+          run(async () => {
+            await api(path + '/roles', body)
+            await roles.refetch()
+            setRoleSearch('')
+            setNotice('Создана роль «' + body.name + '».')
+          })
+        }
+        remove={(role) =>
+          setAction({
+            label: 'Удалить роль',
+            description:
+              'Роль «' +
+              role.name +
+              '» будет снята со всех участников. Остальные роли сохранятся.',
+            run: async () => {
+              await api(path + '/roles/' + role.id, undefined, 'DELETE')
+              await refreshRoles()
+            },
+          })
+        }
+      />
     )
   }
   function invitations() {
@@ -677,80 +671,5 @@ export function ServerSettings({
         </div>
       </div>
     </dialog>
-  )
-}
-
-function RoleEditor({
-  glass,
-  busy,
-  editRole,
-  changeRole,
-  cancel,
-  save,
-}: {
-  glass: boolean
-  busy: boolean
-  editRole: Role
-  changeRole: (role: Role) => void
-  cancel: () => void
-  save: () => void
-}) {
-  return (
-    <form
-      className="settingsStack"
-      onSubmit={(e) => {
-        e.preventDefault()
-        save()
-      }}
-    >
-      <h3>{editRole.id ? 'Изменить роль' : 'Новая роль'}</h3>
-      <DialogInput
-        glass={glass}
-        label="Название роли"
-        name="role"
-        clearLabel="Очистить название"
-        value={editRole.name}
-        onValueChange={(name) => changeRole({ ...editRole, name })}
-        placeholder="Например, Читатель"
-        required
-        maxLength={40}
-        disabled={busy}
-      />
-      {(['can_send', 'can_voice'] as const).map((key) => {
-        const label =
-          key === 'can_send'
-            ? 'Отправлять сообщения'
-            : 'Входить в голосовые каналы'
-        const change = (v: boolean) => changeRole({ ...editRole, [key]: v })
-        return glass ? (
-          <Checkbox
-            key={key}
-            theme="dark"
-            label={label}
-            checked={editRole[key]}
-            disabled={busy}
-            onChange={change}
-          />
-        ) : (
-          <label key={key} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={editRole[key]}
-              disabled={busy}
-              onChange={(e) => change(e.target.checked)}
-            />
-            {label}
-          </label>
-        )
-      })}
-      <div className="flex items-center justify-between">
-        <button type="button" disabled={busy} onClick={cancel}>
-          Отмена
-        </button>
-        <Submit glass={glass} disabled={busy || !editRole.name.trim()}>
-          Сохранить
-        </Submit>
-      </div>
-    </form>
   )
 }

@@ -31,9 +31,8 @@ func (s *Server) voiceToken(w http.ResponseWriter, r *http.Request, current sess
 	}
 	var canVoice bool
 	err := s.db.QueryRow(r.Context(), `
-		SELECT COALESCE(sr.can_voice,true) FROM server_channels c
-		JOIN space_members m ON m.space_id=c.space_id
-		LEFT JOIN space_roles sr ON sr.space_id=m.space_id AND sr.id=m.role_id
+		SELECT m.can_voice FROM server_channels c
+		JOIN member_access m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND m.user_id=$2 AND c.kind='voice' AND `+channelAccess, id, current.User.ID).Scan(&canVoice)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, http.StatusNotFound, "channel_not_found")

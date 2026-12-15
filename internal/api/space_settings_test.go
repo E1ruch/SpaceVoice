@@ -49,8 +49,9 @@ func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, a
 	callJSON(t, guest, url, "PATCH", patch, other, 403, nil)
 	callJSON(t, guest, url, "DELETE", patch, other, 403, nil)
 	callJSON(t, guest, url+"/roles", "GET", nil, other, 403, nil)
+	yes, no := true, false
 	var role spaceRole
-	do("POST", "/roles", spaceRole{Name: "Читатель"}, 201, &role)
+	do("POST", "/roles", spaceRole{Name: "Читатель", Color: "#ff5577", CanSend: &no, CanVoice: &no}, 201, &role)
 	do("POST", "/roles", spaceRole{Name: "читатель"}, 409, nil)
 	do("PATCH", "/members/"+userID, map[string]string{"role_id": role.ID}, 204, nil)
 	var channels []channel
@@ -67,9 +68,35 @@ func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, a
 	msg := map[string]string{"client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9", "text": "Привет"}
 	callJSON(t, guest, chat, "POST", msg, other, 403, nil)
 	callJSON(t, guest, voice, "POST", nil, other, 403, nil)
-	do("PATCH", "/roles/"+role.ID, spaceRole{Name: "Автор", CanSend: true}, 200, nil)
+	var second spaceRole
+	do("POST", "/roles", spaceRole{Name: "Голос", Color: "#6688ff", CanVoice: &yes}, 201, &second)
+	ids := map[string][]string{"role_ids": {role.ID, second.ID}}
+	do("PATCH", "/members/"+userID, ids, 204, nil)
+	callJSON(t, guest, voice, "POST", nil, other, 403, nil)
+	do("PUT", "/roles/order", map[string][]string{"role_ids": {role.ID, role.ID}}, 400, nil)
+	do("PUT", "/roles/order", map[string][]string{"role_ids": {second.ID}}, 404, nil)
+	do("PUT", "/roles/order", map[string][]string{"role_ids": {second.ID, role.ID}}, 204, nil)
+	callJSON(t, guest, voice, "POST", nil, other, 200, nil)
+	callJSON(t, guest, chat, "POST", msg, other, 403, nil)
+	var roster []member
+	do("GET", "/members", nil, 200, &roster)
+	for _, m := range roster {
+		if m.ID == userID && (m.Color != second.Color || len(m.RoleIDs) != 2 || m.RoleIDs[0] != second.ID) {
+			t.Fatal(m)
+		}
+	}
+	do("DELETE", "/roles/"+second.ID, nil, 204, nil)
+	do("PATCH", "/roles/defaults", map[string]bool{"can_send": false, "can_voice": false}, 204, nil)
+	var defaults map[string]bool
+	do("GET", "/roles/defaults", nil, 200, &defaults)
+	if defaults["can_send"] || defaults["can_voice"] {
+		t.Fatal(defaults)
+	}
+	do("PATCH", "/roles/"+role.ID, spaceRole{Name: "Автор", CanSend: &yes}, 200, nil)
 	callJSON(t, guest, chat, "POST", msg, other, 201, nil)
 	do("DELETE", "/roles/"+role.ID, nil, 204, nil)
+	callJSON(t, guest, voice, "POST", nil, other, 403, nil)
+	do("PATCH", "/roles/defaults", map[string]bool{"can_send": true, "can_voice": true}, 204, nil)
 	callJSON(t, guest, voice, "POST", nil, other, 200, nil)
 	do("POST", "/bans/"+userID, nil, 204, nil)
 	callJSON(t, guest, chat, "GET", nil, other, 404, nil)

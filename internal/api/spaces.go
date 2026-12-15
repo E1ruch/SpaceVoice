@@ -33,10 +33,11 @@ type channel struct {
 }
 
 type member struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	Role        string `json:"role"`
-	RoleID      string `json:"role_id,omitempty"`
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	Role        string   `json:"role"`
+	RoleIDs     []string `json:"role_ids"`
+	Color       string   `json:"color,omitempty"`
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -211,7 +212,7 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT u.id, u.display_name, m.role, COALESCE(m.role_id::text,'') FROM space_members m JOIN users u ON u.id=m.user_id
+		SELECT u.id, u.display_name, m.role, m.role_ids,m.color FROM member_access m JOIN users u ON u.id=m.user_id
 		WHERE m.space_id=$1 AND ($2::uuid IS NULL OR m.user_id>$2)
 		ORDER BY m.user_id LIMIT 100`, id, after)
 	if err != nil {

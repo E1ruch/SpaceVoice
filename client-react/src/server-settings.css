@@ -1,5 +1,5 @@
 dialog.serverDialog.serverSettings {
-  width: min(620px, calc(100vw - 24px));
+  width: min(800px, calc(100vw - 24px));
   padding: 26px 28px 28px;
 }
 .settingsColumns {
@@ -59,7 +59,7 @@ dialog.serverDialog.serverSettings {
 }
 .settingsBody {
   min-width: 0;
-  min-height: 376px;
+  min-height: min(460px, 67dvh);
   font-size: 14px;
 }
 .settingsStack {
@@ -101,7 +101,7 @@ dialog.serverDialog.serverSettings {
   font-weight: 400;
 }
 .settingsDescription {
-  height: 87px;
+  height: 135px;
   flex: none;
 }
 .settingsDescription:focus-visible {
@@ -155,22 +155,13 @@ dialog.serverDialog.serverSettings {
   padding: 12px 2px;
   border-bottom: 1px solid #ffffff12;
 }
-.settingsPerson select {
-  display: block;
-  max-width: 100%;
-  margin: 5px 0 9px;
-  padding: 4px 10px;
-  background: #27272c;
-  border-radius: 10px;
-  color: #ddd;
-}
 .settingsPerson {
   align-items: flex-start;
 }
 .settingsBody button:not([disabled]):hover {
   filter: brightness(1.2);
 }
-@media (max-width: 620px) {
+@media (max-width: 690px) {
   dialog.serverDialog.serverSettings {
     padding: 18px;
   }

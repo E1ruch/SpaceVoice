@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,9 @@ func (s *Server) registerSpaceSettings(mux *http.ServeMux) {
 	register("DELETE /v1/spaces/{id}", s.deleteSpace)
 	register("GET /v1/spaces/{id}/roles", s.listRoles)
 	register("POST /v1/spaces/{id}/roles", s.saveRole)
+	register("GET /v1/spaces/{id}/roles/defaults", s.roleDefaults)
+	register("PATCH /v1/spaces/{id}/roles/defaults", s.roleDefaults)
+	register("PUT /v1/spaces/{id}/roles/order", s.orderRoles)
 	register("PATCH /v1/spaces/{id}/roles/{target}", s.saveRole)
 	register("DELETE /v1/spaces/{id}/roles/{target}", s.deleteRole)
 	register("PATCH /v1/spaces/{id}/members/{target}", s.assignRole)
@@ -80,8 +84,9 @@ func (s *Server) editSpace(w http.ResponseWriter, r *http.Request, id string) {
 type spaceRole struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
-	CanSend  bool   `json:"can_send"`
-	CanVoice bool   `json:"can_voice"`
+	Color    string `json:"color"`
+	CanSend  *bool  `json:"can_send"`
+	CanVoice *bool  `json:"can_voice"`
 }
 
 type activeInvite struct {
@@ -109,7 +114,7 @@ func settingsList[T any](s *Server, w http.ResponseWriter, r *http.Request, id, 
 }
 
 func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[spaceRole](s, w, r, id, `SELECT id,name,can_send,can_voice FROM space_roles WHERE space_id=$1 ORDER BY name,id`)
+	settingsList[spaceRole](s, w, r, id, `SELECT id,name,color,can_send,can_voice FROM space_roles WHERE space_id=$1 ORDER BY position,id`)
 }
 
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, id string) {
@@ -120,21 +125,27 @@ func (s *Server) listBans(w http.ResponseWriter, r *http.Request, id string) {
 	settingsList[bannedMember](s, w, r, id, `SELECT u.id,u.display_name FROM space_bans b JOIN users u ON u.id=b.user_id WHERE b.space_id=$1 ORDER BY u.display_name,u.id`)
 }
 
+var roleColor = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
+
 func (s *Server) saveRole(w http.ResponseWriter, r *http.Request, id string) {
 	var role spaceRole
 	if !readJSON(w, r, &role) {
 		return
 	}
 	role.Name = strings.TrimSpace(role.Name)
-	if !validText(role.Name, 40) || strings.EqualFold(role.Name, "Владелец") || strings.EqualFold(role.Name, "Участник") {
+	if role.Color == "" {
+		role.Color = "#78A9FF"
+	}
+	if !roleColor.MatchString(role.Color) || strings.EqualFold(role.Name, "@everyone") || !validText(role.Name, 40) || strings.EqualFold(role.Name, "Владелец") || strings.EqualFold(role.Name, "Участник") {
 		fail(w, http.StatusBadRequest, "invalid_role")
 		return
 	}
-	sql := `INSERT INTO space_roles(space_id,name,can_send,can_voice) VALUES ($1,$2,$3,$4) RETURNING id`
+	sql := `INSERT INTO space_roles(space_id,name,can_send,can_voice,color,position)
+        VALUES ($1,$2,$3,$4,$5,(SELECT COALESCE(max(position),0)+1 FROM space_roles WHERE space_id=$1)) RETURNING id`
 	status := http.StatusCreated
-	args := []any{id, role.Name, role.CanSend, role.CanVoice}
+	args := []any{id, role.Name, role.CanSend, role.CanVoice, role.Color}
 	if target := r.PathValue("target"); target != "" {
-		sql = `UPDATE space_roles SET name=$2,can_send=$3,can_voice=$4 WHERE space_id=$1 AND id=$5 RETURNING id`
+		sql = `UPDATE space_roles SET name=$2,can_send=$3,can_voice=$4,color=$5 WHERE space_id=$1 AND id=$6 RETURNING id`
 		status = http.StatusOK
 		args = append(args, target)
 	}
@@ -161,26 +172,6 @@ func (s *Server) changeSetting(w http.ResponseWriter, r *http.Request, sql strin
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-func (s *Server) assignRole(w http.ResponseWriter, r *http.Request, id string) {
-	var input struct {
-		RoleID *string `json:"role_id"`
-	}
-	if !readJSON(w, r, &input) {
-		return
-	}
-	if input.RoleID == nil || (*input.RoleID != "" && !validUUID(*input.RoleID)) {
-		fail(w, http.StatusBadRequest, "invalid_role")
-		return
-	}
-	var roleID any
-	if *input.RoleID != "" {
-		roleID = *input.RoleID
-	}
-	s.changeSetting(w, r, `
-		UPDATE space_members SET role_id=$3 WHERE space_id=$1 AND user_id=$2 AND role='member'
-		AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM space_roles WHERE space_id=$1 AND id=$3))`, id, r.PathValue("target"), roleID)
 }
 
 func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request, id string) {

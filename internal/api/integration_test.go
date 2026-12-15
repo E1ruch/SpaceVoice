@@ -170,9 +170,9 @@ func TestChatAcrossReplicas(t *testing.T) {
 	input := map[string]string{"code": invite["code"]}
 	callJSON(t, native, second+"/v1/invites/accept", http.MethodPost, input, nativeHeaders, http.StatusOK, nil)
 	callJSON(t, native, second+"/v1/invites/accept", http.MethodPost, input, nativeHeaders, http.StatusNotFound, nil)
-	var people []map[string]string
+	var people []map[string]any
 	callJSON(t, native, spaceURL+"/members", http.MethodGet, nil, nativeHeaders, http.StatusOK, &people)
-	if len(people) != 2 || people[0]["email"] != "" || people[1]["email"] != "" {
+	if len(people) != 2 || people[0]["email"] != nil || people[1]["email"] != nil {
 		t.Fatalf("unexpected member response: %+v", people)
 	}
 	// The caller belongs to the space, but not necessarily to the channel.

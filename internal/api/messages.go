@@ -152,9 +152,8 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 	var slowMode int
 	var canSend bool
 	err = tx.QueryRow(ctx, `
-		SELECT c.last_seq,c.slow_mode_seconds,COALESCE(sr.can_send,true)
-		FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
-		LEFT JOIN space_roles sr ON sr.space_id=m.space_id AND sr.id=m.role_id
+		SELECT c.last_seq,c.slow_mode_seconds,m.can_send
+		FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+` FOR UPDATE OF c`,
 		id, input.AuthorID).Scan(&lastSeq, &slowMode, &canSend)
 	if err != nil {

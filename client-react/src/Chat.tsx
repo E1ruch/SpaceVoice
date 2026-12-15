@@ -80,8 +80,7 @@ export function Chat({
     if (node) anchor.current = { node, top: node.getBoundingClientRect().top }
   }
   const [error, setError] = useState('')
-  const authors = new Map(members.map((m) => [m.id, m.display_name]))
-  authors.set(user.id, user.display_name)
+  const authors = new Map(members.map((m) => [m.id, m]))
   useLayoutEffect(() => {
     const list = feed.current
     if (!list) return
@@ -178,7 +177,10 @@ export function Chat({
         {query && <li className="date">Найдено сообщений · {items.length}</li>}
         {items.map((m, i) => {
           const date = new Date(m.created_at)
-          const author = authors.get(m.author_id) ?? 'Участник'
+          const member = authors.get(m.author_id)
+          const author =
+            member?.display_name ??
+            (m.author_id === user.id ? user.display_name : 'Участник')
           return (
             <li key={m.seq} data-seq={m.seq}>
               {(!i ||
@@ -193,7 +195,7 @@ export function Chat({
               <div className="message">
                 <Avatar name={author} />
                 <div>
-                  <b>{author}</b>
+                  <b style={{ color: member?.color }}>{author}</b>
                   <time dateTime={m.created_at}>
                     {date.toLocaleTimeString('ru', {
                       hour: '2-digit',

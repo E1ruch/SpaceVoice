@@ -26,12 +26,16 @@ export function GlassMenuBasic({
   copy,
   remove,
   share,
+  label = 'Действия с каналом',
+  duplicateLabel = 'Дублировать',
 }: {
   glass: boolean
   disabled: boolean
   copy: () => void
   remove: () => void
-  share: () => void
+  share?: () => void
+  label?: string
+  duplicateLabel?: string
 }) {
   const Item = glass ? GlassMenuItem : MenuItem
   const row = glass
@@ -41,12 +45,14 @@ export function GlassMenuBasic({
     <>
       <Item onSelect={copy} className={row}>
         <HugeiconsIcon icon={Copy01Icon} size={16} aria-hidden />
-        Дублировать
+        {duplicateLabel}
       </Item>
-      <Item onSelect={share} className={row}>
-        <HugeiconsIcon icon={Share08Icon} size={16} aria-hidden />
-        Поделиться
-      </Item>
+      {share && (
+        <Item onSelect={share} className={row}>
+          <HugeiconsIcon icon={Share08Icon} size={16} aria-hidden />
+          Поделиться
+        </Item>
+      )}
       {glass ? (
         <GlassMenuSeparator />
       ) : (
@@ -62,7 +68,7 @@ export function GlassMenuBasic({
   return glass ? (
     <GlassMenu>
       <GlassMenuTrigger
-        aria-label="Действия с каналом"
+        aria-label={label}
         disabled={disabled}
         className="size-8! p-0!"
       >
@@ -74,11 +80,7 @@ export function GlassMenuBasic({
     </GlassMenu>
   ) : (
     <Menu>
-      <MenuTrigger
-        aria-label="Действия с каналом"
-        disabled={disabled}
-        className="tool"
-      >
+      <MenuTrigger aria-label={label} disabled={disabled} className="tool">
         {trigger}
       </MenuTrigger>
       <MenuContent
