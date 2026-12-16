@@ -27,13 +27,14 @@ import (
 )
 
 type Config struct {
-	InviteKey     []byte
-	TrustedProxy  string
-	Origin        string
-	LiveKitURL    string
-	LiveKitKey    string
-	LiveKitSecret string
-	WebDir        string
+	InviteKey              []byte
+	TrustedProxy           string
+	Origin                 string
+	LiveKitURL             string
+	LiveKitKey             string
+	LiveKitSecret          string
+	LiveKitReconcileAccess bool
+	WebDir                 string
 }
 
 type Server struct {
@@ -64,6 +65,9 @@ func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) 
 		if err != nil || proxy.Zone() != "" || proxy.IsUnspecified() {
 			return nil, errors.New("TRUSTED_PROXY_IP must be a single proxy IP")
 		}
+	}
+	if config.LiveKitReconcileAccess && config.LiveKitURL == "" {
+		return nil, errors.New("LIVEKIT_RECONCILE_ACCESS requires LIVEKIT_URL")
 	}
 	if config.LiveKitURL != "" || config.LiveKitKey != "" || config.LiveKitSecret != "" {
 		media, err := url.Parse(config.LiveKitURL)
@@ -108,6 +112,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/spaces", s.request(s.authenticated(s.createSpace)))
 	s.registerSpaceSettings(mux)
 	mux.HandleFunc("GET /v1/spaces/{id}/channels", s.request(s.authenticated(s.listChannels)))
+	mux.HandleFunc("GET /v1/spaces/{id}/voice-presence", s.request(s.authenticated(s.voicePresence)))
 	mux.HandleFunc("GET /v1/spaces/{id}/members", s.request(s.authenticated(s.listMembers)))
 	mux.HandleFunc("POST /v1/spaces/{id}/channels", s.request(s.authenticated(s.createChannel)))
 	mux.HandleFunc("POST /v1/spaces/{id}/invites", s.request(s.authenticated(s.createInvite)))

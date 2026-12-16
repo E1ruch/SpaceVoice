@@ -65,13 +65,14 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	app, err := api.New(pool, logger, api.Config{
-		InviteKey:     key,
-		TrustedProxy:  os.Getenv("TRUSTED_PROXY_IP"),
-		Origin:        strings.TrimRight(env("APP_ORIGIN", "http://localhost:3000"), "/"),
-		LiveKitURL:    os.Getenv("LIVEKIT_URL"),
-		LiveKitKey:    os.Getenv("LIVEKIT_API_KEY"),
-		LiveKitSecret: os.Getenv("LIVEKIT_API_SECRET"),
-		WebDir:        os.Getenv("WEB_DIR"),
+		InviteKey:              key,
+		TrustedProxy:           os.Getenv("TRUSTED_PROXY_IP"),
+		Origin:                 strings.TrimRight(env("APP_ORIGIN", "http://localhost:3000"), "/"),
+		LiveKitURL:             os.Getenv("LIVEKIT_URL"),
+		LiveKitKey:             os.Getenv("LIVEKIT_API_KEY"),
+		LiveKitSecret:          os.Getenv("LIVEKIT_API_SECRET"),
+		LiveKitReconcileAccess: env("LIVEKIT_RECONCILE_ACCESS", "false") == "true",
+		WebDir:                 os.Getenv("WEB_DIR"),
 	})
 	if err != nil {
 		return err
@@ -80,6 +81,11 @@ func run(logger *slog.Logger) error {
 	go func() {
 		defer close(eventsDone)
 		app.Listen(ctx, dbConfig.ConnConfig)
+	}()
+	voiceDone := make(chan struct{})
+	go func() {
+		defer close(voiceDone)
+		app.ReconcileVoiceAccess(ctx)
 	}()
 	srv := &http.Server{
 		Addr:              env("HTTP_ADDR", "127.0.0.1:8080"),
@@ -102,6 +108,7 @@ func run(logger *slog.Logger) error {
 	defer cancel()
 	shutdownErr := srv.Shutdown(shutdown)
 	<-eventsDone
+	<-voiceDone
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -1,4 +1,13 @@
-import { useEffect, useCallback, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useCallback,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowDown01Icon,
@@ -23,8 +32,10 @@ import {
 } from './InviteLink'
 import { ServerSettings, serverSettings } from './ServerSettings'
 import { Header, Search, ServerMenu, useGlass } from './glass'
-import { useQueryClient } from '@tanstack/react-query'
+import { VoiceRoster, type VoicePerson } from './VoiceRoster'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  api,
   accessFor,
   useList,
   explain,
@@ -44,6 +55,10 @@ import {
   invite,
   type Dialog,
 } from './Dialogs'
+
+const VoiceRoom = lazy(() =>
+  import('./VoiceRoom').then(({ VoiceRoom }) => ({ default: VoiceRoom })),
+)
 
 function icon(shape: typeof Add01Icon, size = 20) {
   return (
@@ -86,6 +101,10 @@ export function App({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [navigation, setNavigation] = useState(false)
   const [members, setMembers] = useState(false)
+  const [voiceDock, setVoiceDock] = useState<HTMLDivElement | null>(null)
+  const [voiceRoster, setVoiceRoster] = useState<HTMLDivElement | null>(null)
+  const [voiceSpace, setVoiceSpace] = useState<string>()
+  const [voiceChannel, setVoiceChannel] = useState<Channel>()
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
@@ -119,6 +138,21 @@ export function App({
     user,
     space ? 'spaces/' + space.id + '/channels' : '',
   )
+  const presence = useQuery({
+    queryKey: [user.id, 'voice-presence', space?.id],
+    enabled: !!space && !!channels.data?.some((c) => c.kind === 'voice'),
+    queryFn: ({ signal }) =>
+      api<Record<string, VoicePerson[]>>(
+        'spaces/' + space!.id + '/voice-presence',
+        undefined,
+        'GET',
+        signal,
+      ),
+    refetchInterval: 3000,
+    retry: false,
+    gcTime: 0,
+  })
+  const previews = presence.isError ? undefined : presence.data
   const people = useList<Member>(
     user,
     space ? 'spaces/' + space.id + '/members' : '',
@@ -144,7 +178,8 @@ export function App({
   }
   function select(c: Channel) {
     if (c.kind === 'voice') {
-      open('Голосовая связь')
+      setVoiceChannel(c)
+      setNavigation(false)
       return
     }
     setChannels({ ...channelsBySpace, [c.space_id]: c.id })
@@ -193,43 +228,54 @@ export function App({
           channels.data
             ?.filter((c) => c.kind === kind)
             .map((c) => (
-              <div className="channelRow" key={c.id}>
-                <button
-                  className="channel"
-                  ref={c.id === linkedVoice?.id ? revealVoice : undefined}
-                  data-linked={c.id === linkedVoice?.id || undefined}
-                  title={c.name}
-                  aria-current={c.id === channel?.id}
-                  onClick={() => select(c)}
-                >
-                  {icon(
-                    c.private
-                      ? LockKeyIcon
-                      : kind === 'voice'
-                        ? VolumeHighIcon
-                        : HashtagIcon,
+              <Fragment key={c.id}>
+                <div className="channelRow">
+                  <button
+                    className="channel"
+                    ref={c.id === linkedVoice?.id ? revealVoice : undefined}
+                    data-linked={c.id === linkedVoice?.id || undefined}
+                    title={c.name}
+                    aria-current={
+                      c.id ===
+                      (kind === 'voice' ? voiceChannel?.id : channel?.id)
+                    }
+                    onClick={() => select(c)}
+                  >
+                    {icon(
+                      c.private
+                        ? LockKeyIcon
+                        : kind === 'voice'
+                          ? VolumeHighIcon
+                          : HashtagIcon,
+                    )}
+                    <span>{c.name}</span>
+                  </button>
+                  {(access.channels ||
+                    access.roles ||
+                    (!c.private && access.invites)) && (
+                    <div className="channelTools">
+                      {(c.private ? access.roles : access.invites) &&
+                        action(
+                          (c.private ? grant : invite) + ' · ' + c.name,
+                          UserAdd01Icon,
+                          () => open(c.private ? grant : invite, c),
+                        )}
+                      {(access.channels || access.roles) &&
+                        action(
+                          channelSettings + ' · ' + c.name,
+                          Settings02Icon,
+                          () => open(channelSettings, c),
+                        )}
+                    </div>
                   )}
-                  <span>{c.name}</span>
-                </button>
-                {(access.channels ||
-                  access.roles ||
-                  (!c.private && access.invites)) && (
-                  <div className="channelTools">
-                    {(c.private ? access.roles : access.invites) &&
-                      action(
-                        (c.private ? grant : invite) + ' · ' + c.name,
-                        UserAdd01Icon,
-                        () => open(c.private ? grant : invite, c),
-                      )}
-                    {(access.channels || access.roles) &&
-                      action(
-                        channelSettings + ' · ' + c.name,
-                        Settings02Icon,
-                        () => open(channelSettings, c),
-                      )}
-                  </div>
-                )}
-              </div>
+                </div>
+                {kind === 'voice' &&
+                  (voiceChannel?.id === c.id ? (
+                    <div ref={setVoiceRoster} />
+                  ) : (
+                    <VoiceRoster people={previews?.[c.id]} />
+                  ))}
+              </Fragment>
             ))}
       </section>
     )
@@ -307,53 +353,72 @@ export function App({
               onClick={() => setNavigation(false)}
             />
           )}
-          <nav className={navigation ? 'shown' : ''}>
-            <div className="rail">
-              {spaces.data?.map((s) => (
-                <button
-                  key={s.id}
-                  title={s.name}
-                  aria-label={s.name}
-                  aria-current={space.id === s.id}
-                  onClick={() => selectSpace(s.id)}
-                >
-                  {s.logo ? (
-                    <img src={'data:image/png;base64,' + s.logo} alt="" />
-                  ) : (
-                    Array.from(s.name).slice(0, 2).join('').toUpperCase()
-                  )}
-                </button>
-              ))}
-              <hr />
-              {action(add, Add01Icon, () => open(add))}
-            </div>
-            <aside>
-              <div className="line top">
-                {actions.length > 0 ? (
-                  <>
-                    <ServerMenu
-                      key={space.id}
-                      glass={glass}
-                      initial={false}
-                      actions={actions}
-                    >
-                      <span title={space.name}>{space.name}</span>
-                      {icon(ArrowDown01Icon)}
-                    </ServerMenu>
-                    {access.invites &&
-                      action(invite, UserAdd01Icon, () => open(invite))}
-                  </>
-                ) : (
-                  <b className="spaceName" title={space.name}>
-                    {space.name}
-                  </b>
-                )}
+          <div className="server-column">
+            <nav className={navigation ? 'shown' : ''}>
+              <div className="rail">
+                {spaces.data?.map((s) => (
+                  <button
+                    key={s.id}
+                    title={
+                      voiceSpace === s.id
+                        ? s.name + ' · Вы в голосовой комнате'
+                        : s.name
+                    }
+                    aria-label={s.name}
+                    aria-description={
+                      voiceSpace === s.id ? 'Вы в голосовой комнате' : undefined
+                    }
+                    aria-current={space.id === s.id}
+                    onClick={() => selectSpace(s.id)}
+                  >
+                    {s.logo ? (
+                      <img src={'data:image/png;base64,' + s.logo} alt="" />
+                    ) : (
+                      Array.from(s.name).slice(0, 2).join('').toUpperCase()
+                    )}
+                    {voiceSpace === s.id && (
+                      <span className="voice-badge" aria-hidden>
+                        <HugeiconsIcon
+                          icon={VolumeHighIcon}
+                          size={14}
+                          strokeWidth={2.2}
+                        />
+                      </span>
+                    )}
+                  </button>
+                ))}
+                <hr />
+                {action(add, Add01Icon, () => open(add))}
               </div>
-              {failure(channels.error, () => channels.refetch())}
-              {group('Текстовые каналы', 'text')}
-              {group('Голосовые каналы', 'voice')}
-            </aside>
-          </nav>
+              <aside>
+                <div className="line top">
+                  {actions.length > 0 ? (
+                    <>
+                      <ServerMenu
+                        key={space.id}
+                        glass={glass}
+                        initial={false}
+                        actions={actions}
+                      >
+                        <span title={space.name}>{space.name}</span>
+                        {icon(ArrowDown01Icon)}
+                      </ServerMenu>
+                      {access.invites &&
+                        action(invite, UserAdd01Icon, () => open(invite))}
+                    </>
+                  ) : (
+                    <b className="spaceName" title={space.name}>
+                      {space.name}
+                    </b>
+                  )}
+                </div>
+                {failure(channels.error, () => channels.refetch())}
+                {group('Текстовые каналы', 'text')}
+                {group('Голосовые каналы', 'voice')}
+              </aside>
+            </nav>
+            <div ref={setVoiceDock} />
+          </div>
           <main>
             <Header glass={glass}>
               {action(
@@ -402,6 +467,30 @@ export function App({
                 </div>
               )}
             </Header>
+            {voiceChannel && (
+              <Suspense
+                fallback={<div role="status">Загрузка голосовой комнаты…</div>}
+              >
+                <VoiceRoom
+                  key={voiceChannel.id}
+                  channel={
+                    channels.data?.find((c) => c.id === voiceChannel.id) ??
+                    voiceChannel
+                  }
+                  server={
+                    spaces.data?.find((s) => s.id === voiceChannel.space_id)
+                      ?.name
+                  }
+                  onVoiceSpace={setVoiceSpace}
+                  dock={voiceDock}
+                  roster={voiceRoster}
+                  preview={previews?.[voiceChannel.id]}
+                  glass={glass}
+                  profile={() => open('Профиль')}
+                  close={() => setVoiceChannel(undefined)}
+                />
+              </Suspense>
+            )}
             {channel ? (
               <Chat
                 key={channel.id}

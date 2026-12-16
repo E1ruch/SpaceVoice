@@ -1,0 +1,365 @@
+import { useEffect, useRef, useState } from 'react'
+import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client'
+import { ApiError, api, explain, type Channel } from './api'
+import { createPortal } from 'react-dom'
+import { GlassCard } from '@/components/liquid-glass'
+import { VoiceControls } from './VoiceControls'
+import { VoiceRoster, type VoicePerson } from './VoiceRoster'
+
+type Phase = 'joining' | 'connected' | 'reconnecting' | 'failed'
+const status: Record<Phase, string> = {
+  joining: 'Подключаемся…',
+  connected: 'Подключено',
+  reconnecting: 'Восстанавливаем связь…',
+  failed: 'Нет подключения',
+}
+type Attempt = {
+  room: Room
+  cancel: AbortController
+  tracks: Set<RemoteTrack>
+  wantMic: boolean
+  reconnecting: boolean
+}
+
+// The SDK's setMicrophoneEnabled waits for republishing to finish. Mute
+// the current track locally first so an in-progress reconnect cannot delay it.
+async function muteLocal(room: Room) {
+  const publication = room.localParticipant.getTrackPublication(
+    Track.Source.Microphone,
+  )
+  if (publication?.track) publication.track.mediaStreamTrack.enabled = false
+  await publication?.mute()
+}
+
+type Props = {
+  channel: Channel
+  close: () => void
+  profile?: () => void
+  server?: string
+  glass?: boolean
+  dock?: HTMLElement | null
+  onVoiceSpace?: (spaceId?: string) => void
+  preview?: VoicePerson[]
+  roster?: HTMLElement | null
+}
+
+export function VoiceRoom({
+  channel,
+  close,
+  profile,
+  server,
+  glass,
+  dock,
+  roster,
+  preview,
+  onVoiceSpace,
+}: Props) {
+  const active = useRef<Attempt | undefined>(undefined)
+  const audio = useRef<HTMLDivElement>(null)
+  const [phase, setPhase] = useState<Phase>('joining')
+  const [error, setError] = useState('')
+  const [muted, setMuted] = useState(true)
+  const [micPending, setMicPending] = useState(false)
+  const [playBlocked, setPlayBlocked] = useState(false)
+  const [people, setPeople] = useState<VoicePerson[]>([])
+  const silent = useRef(false)
+  const [soundOff, setSoundOff] = useState(false)
+
+  function setSilent(value: boolean) {
+    silent.current = value
+    setSoundOff(value)
+    audio.current?.querySelectorAll('audio').forEach((element) => {
+      element.muted = value
+    })
+  }
+
+  function dispose() {
+    const attempt = active.current
+    if (!attempt) return
+    active.current = undefined
+    attempt.cancel.abort()
+    attempt.room.removeAllListeners()
+    for (const track of attempt.tracks)
+      for (const element of track.detach()) element.remove()
+    attempt.tracks.clear()
+    void attempt.room.disconnect().catch(() => {})
+  }
+  useEffect(() => {
+    void join()
+    return dispose
+  }, [channel.id])
+
+  async function join() {
+    if (active.current) return
+    setError('')
+    setSilent(false)
+    setMuted(true)
+    setMicPending(false)
+    setPeople([])
+    setPlayBlocked(false)
+    setPhase('joining')
+    const room = new Room()
+    const attempt: Attempt = {
+      room,
+      cancel: new AbortController(),
+      tracks: new Set(),
+      wantMic: false,
+      reconnecting: false,
+    }
+    active.current = attempt
+    const current = () => active.current === attempt
+    const syncMic = () => {
+      if (!current()) return
+      if (!attempt.wantMic && room.localParticipant.isMicrophoneEnabled) {
+        void muteLocal(room).catch(() => {
+          if (current())
+            setError(
+              'Не удалось подтвердить выключение микрофона. При необходимости выйдите из комнаты.',
+            )
+        })
+      }
+      setMuted(!attempt.wantMic || !room.localParticipant.isMicrophoneEnabled)
+    }
+    const syncPeople = () => {
+      if (!current()) return
+      setPeople(
+        [room.localParticipant, ...room.remoteParticipants.values()].map(
+          (p) => ({
+            id: p.identity,
+            name: p.name || p.identity,
+            speaking: p.isSpeaking,
+            muted: !p.isMicrophoneEnabled,
+          }),
+        ),
+      )
+    }
+    const sync = () => {
+      syncPeople()
+      syncMic()
+    }
+    const attach = (track: RemoteTrack) => {
+      if (
+        !current() ||
+        !audio.current ||
+        track.kind !== Track.Kind.Audio ||
+        attempt.tracks.has(track)
+      )
+        return
+      attempt.tracks.add(track)
+      const element = track.attach()
+      element.muted = silent.current
+      audio.current.append(element)
+    }
+    room
+      .on(RoomEvent.TrackSubscribed, attach)
+      .on(RoomEvent.TrackUnsubscribed, (track) => {
+        if (attempt.tracks.delete(track))
+          for (const element of track.detach()) element.remove()
+      })
+      .on(RoomEvent.ParticipantConnected, sync)
+      .on(RoomEvent.ParticipantDisconnected, sync)
+      .on(RoomEvent.ActiveSpeakersChanged, syncPeople)
+      .on(RoomEvent.TrackPublished, sync)
+      .on(RoomEvent.TrackUnpublished, sync)
+      .on(RoomEvent.LocalTrackPublished, sync)
+      .on(RoomEvent.LocalTrackUnpublished, sync)
+      .on(RoomEvent.TrackMuted, sync)
+      .on(RoomEvent.TrackUnmuted, sync)
+      .on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        if (current()) setPlayBlocked(!room.canPlaybackAudio)
+      })
+      .on(RoomEvent.Reconnecting, () => {
+        if (!current()) return
+        attempt.reconnecting = true
+        if (!room.localParticipant.isMicrophoneEnabled) attempt.wantMic = false
+        setPhase('reconnecting')
+        syncMic()
+      })
+      .on(RoomEvent.Reconnected, () => {
+        if (current()) {
+          attempt.reconnecting = false
+          setPhase('connected')
+          sync()
+        }
+      })
+      .on(RoomEvent.Disconnected, () => {
+        if (!current()) return
+        dispose()
+        setPhase('failed')
+        setPeople([])
+        setError('Связь прервалась. Подключитесь снова.')
+      })
+    try {
+      const token = await api<{
+        server_url: string
+        participant_token: string
+      }>(
+        'channels/' + encodeURIComponent(channel.id) + '/voice-token',
+        {},
+        'POST',
+        attempt.cancel.signal,
+      )
+      if (!current()) return
+      await room.connect(token.server_url, token.participant_token, {
+        maxRetries: 0,
+        websocketTimeout: 10000,
+        peerConnectionTimeout: 10000,
+      })
+      if (!current()) {
+        await room.disconnect()
+        return
+      }
+      setPhase('connected')
+      setPlayBlocked(!room.canPlaybackAudio)
+      sync()
+    } catch (cause) {
+      if (!current()) return
+      dispose()
+      setPhase('failed')
+      setPeople([])
+      setError(
+        cause instanceof ApiError
+          ? explain(cause)
+          : 'Не удалось подключиться к голосовой комнате. Попробуйте снова.',
+      )
+    }
+  }
+
+  async function toggleMic() {
+    const attempt = active.current
+    if (!attempt || micPending) return
+    const enabling = muted
+    if (enabling && (attempt.reconnecting || phase !== 'connected')) return
+    attempt.wantMic = enabling
+    if (!enabling) setMuted(true)
+    setMicPending(true)
+    setError('')
+    try {
+      if (enabling) {
+        const published =
+          await attempt.room.localParticipant.setMicrophoneEnabled(true)
+        if (active.current !== attempt) published?.track?.stop()
+        else if (!attempt.wantMic) await muteLocal(attempt.room)
+      } else {
+        await muteLocal(attempt.room)
+      }
+    } catch {
+      if (active.current === attempt) {
+        if (enabling) attempt.wantMic = false
+        setError(
+          enabling
+            ? 'Микрофон недоступен. Проверьте разрешение в браузере или продолжайте слушать.'
+            : 'Не удалось подтвердить выключение микрофона. При необходимости выйдите из комнаты.',
+        )
+      }
+    } finally {
+      if (active.current === attempt) {
+        setMuted(
+          !attempt.wantMic ||
+            !attempt.room.localParticipant.isMicrophoneEnabled,
+        )
+        setMicPending(false)
+      }
+    }
+  }
+
+  const connected = phase === 'connected' || phase === 'reconnecting'
+  useEffect(() => {
+    if (!connected) return
+    onVoiceSpace?.(channel.space_id)
+    return () => onVoiceSpace?.(undefined)
+  }, [connected, channel.space_id, onVoiceSpace])
+
+  useEffect(() => {
+    if (connected && roster) roster.scrollIntoView({ block: 'nearest' })
+  }, [connected, roster])
+
+  const leave = () => {
+    dispose()
+    close()
+  }
+  const contents = (
+    <>
+      {connected && active.current && people.length ? (
+        <VoiceControls
+          glass={glass}
+          room={active.current.room}
+          person={people[0]}
+          count={people.length}
+          location={[channel.name, server].filter(Boolean).join(' / ')}
+          status={status[phase]}
+          muted={muted}
+          silent={soundOff}
+          disabled={micPending || (muted && phase === 'reconnecting')}
+          toggleMic={toggleMic}
+          toggleSound={() => setSilent(!soundOff)}
+          leave={leave}
+          profile={profile}
+        />
+      ) : (
+        <div className="voice-entry">
+          <div className="voice-copy">
+            <b>{channel.name}</b>
+            <span role="status">{status[phase]}</span>
+          </div>
+          {phase === 'failed' && (
+            <button className="primary" onClick={join}>
+              Повторить вход
+            </button>
+          )}
+          <button onClick={leave}>
+            {phase === 'joining' ? 'Отменить' : 'Закрыть'}
+          </button>
+        </div>
+      )}
+      {playBlocked && phase === 'connected' && !soundOff && (
+        <button
+          onClick={() =>
+            void active.current?.room
+              .startAudio()
+              .catch(() =>
+                setError(
+                  'Браузер блокирует звук. Проверьте разрешение на воспроизведение.',
+                ),
+              )
+          }
+        >
+          Включить звук
+        </button>
+      )}
+      {error && <div role="alert">{error}</div>}
+    </>
+  )
+  const panel = (
+    <section
+      className="voice-panel"
+      aria-label="Голосовая комната"
+      data-phase={phase}
+    >
+      {glass ? (
+        <GlassCard className="voice-card rounded-[20px]" tint={0.78}>
+          {contents}
+        </GlassCard>
+      ) : (
+        <div className="voice-card">{contents}</div>
+      )}
+    </section>
+  )
+  return (
+    <>
+      {connected && dock ? createPortal(panel, dock) : panel}
+      {roster &&
+        createPortal(
+          <VoiceRoster
+            people={
+              connected
+                ? people.map((p, index) => (index ? p : { ...p, muted }))
+                : preview
+            }
+          />,
+          roster,
+        )}
+      <div ref={audio} hidden />
+    </>
+  )
+}

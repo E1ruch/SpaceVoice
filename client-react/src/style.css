@@ -823,3 +823,17 @@ ol[aria-label='Переписка'] {
 .channel[data-linked] {
   background: var(--sv-selected);
 }
+
+.server-column {
+  display: flex;
+  flex-direction: column;
+  width: 330px;
+}
+.server-column nav {
+  flex: 1;
+}
+@media (max-width: 739px) {
+  .server-column {
+    display: contents;
+  }
+}
