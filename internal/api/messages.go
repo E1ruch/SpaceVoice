@@ -55,7 +55,7 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, current se
 	// Read history and check membership against the same snapshot in case
 	// access changed after requireChannel.
 	sql := "SELECT " + messageColumns + ` FROM messages WHERE channel_id=$1 AND EXISTS (
-		SELECT 1 FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		SELECT 1 FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND m.user_id=$2 AND ` + channelAccess + ")"
 	args := []any{id, current.User.ID}
 	if after != "" || before != "" {

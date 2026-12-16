@@ -15,11 +15,14 @@ import (
 )
 
 type space struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Role        string `json:"role"`
-	Logo        []byte `json:"logo,omitempty"`
-	Description string `json:"description"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Role           string `json:"role"`
+	Logo           []byte `json:"logo,omitempty"`
+	Description    string `json:"description"`
+	ManageChannels bool   `json:"manage_channels"`
+	ManageRoles    bool   `json:"manage_roles"`
+	ManageInvites  bool   `json:"manage_invites"`
 }
 
 type channel struct {
@@ -61,33 +64,41 @@ func listCursor(w http.ResponseWriter, r *http.Request) (any, bool) {
 	return value, true
 }
 
-func (s *Server) spaceRole(ctx context.Context, id, userID string) (string, error) {
-	var role string
-	err := s.db.QueryRow(ctx, "SELECT role FROM space_members WHERE space_id=$1 AND user_id=$2", id, userID).Scan(&role)
-	return role, err
-}
+type permission int
+
+const (
+	membership permission = iota
+	ownerOnly
+	manageChannels
+	manageRoles
+	manageInvites
+)
 
 // All channel reads and writes must also join the caller's space membership.
-const channelAccess = `(NOT c.is_private OR m.role='owner'
- OR (c.allow_members AND m.role='member')
- OR EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id=c.id AND cm.user_id=m.user_id))`
+const channelAccess = `((NOT c.is_private AND m.can_view) OR m.role='owner'
+ OR (c.is_private AND c.allow_members AND m.role='member')
+ OR (c.is_private AND EXISTS (SELECT 1 FROM channel_members cm WHERE cm.channel_id=c.id AND cm.user_id=m.user_id)))`
 
 func (s *Server) canAccessChannel(ctx context.Context, id, userID, kind string) error {
 	var found string
 	return s.db.QueryRow(ctx, `
-		SELECT c.id FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+		SELECT c.id FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND m.user_id=$2 AND c.kind=$3 AND `+channelAccess, id, userID, kind).Scan(&found)
 }
 
-func (s *Server) requireSpace(w http.ResponseWriter, r *http.Request, id, userID string, owner bool) bool {
-	role, err := s.spaceRole(r.Context(), id, userID)
+func (s *Server) requireSpace(w http.ResponseWriter, r *http.Request, id, userID string, need permission) bool {
+	var owner, channels, roles, invites bool
+	err := s.db.QueryRow(r.Context(), `SELECT role='owner',manage_channels,manage_roles,manage_invites
+        FROM member_access WHERE space_id=$1 AND user_id=$2`, id, userID).Scan(&owner, &channels, &roles, &invites)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		fail(w, http.StatusNotFound, "space_not_found")
 	case err != nil:
 		s.databaseError(w, r, err)
-	case owner && role != "owner":
+	case need == ownerOnly && !owner:
 		fail(w, http.StatusForbidden, "owner_required")
+	case need == manageChannels && !channels || need == manageRoles && !roles || need == manageInvites && !invites:
+		fail(w, http.StatusForbidden, "permission_denied")
 	default:
 		return true
 	}
@@ -100,7 +111,7 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT s.id, s.name, m.role, s.logo, s.description FROM space_members m JOIN spaces s ON s.id=m.space_id
+		SELECT s.id, s.name, m.role, s.logo, s.description,m.manage_channels,m.manage_roles,m.manage_invites FROM member_access m JOIN spaces s ON s.id=m.space_id
 		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
 		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
 	if err != nil {
@@ -178,7 +189,7 @@ func (s *Server) createSpace(w http.ResponseWriter, r *http.Request, current ses
 
 func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireSpace(w, r, id, current.User.ID, false) {
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, membership) {
 		return
 	}
 	after, ok := listCursor(w, r)
@@ -187,7 +198,7 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current se
 	}
 	rows, err := s.db.Query(r.Context(), `
 		SELECT c.id, c.space_id, c.name, c.kind, c.is_private, c.topic, c.slow_mode_seconds
-        FROM server_channels c JOIN space_members m ON m.space_id=c.space_id
+        FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
         WHERE c.space_id=$1 AND ($2::uuid IS NULL OR c.id>$2) AND m.user_id=$3 AND `+channelAccess+`
         ORDER BY c.id LIMIT 100`, id, after, current.User.ID)
 	if err != nil {
@@ -204,7 +215,7 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current se
 
 func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireSpace(w, r, id, current.User.ID, false) {
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, membership) {
 		return
 	}
 	after, ok := listCursor(w, r)
@@ -229,7 +240,7 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current ses
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, manageChannels) {
 		return
 	}
 	var input struct {
@@ -246,6 +257,9 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current s
 	if !validText(result.Name, 80) || (result.Kind != "text" && result.Kind != "voice") ||
 		(!input.Private && (len(input.MemberIDs) > 0 || input.AllowMembers)) || (input.AllowMembers && len(input.MemberIDs) > 0) {
 		fail(w, http.StatusBadRequest, "invalid_channel")
+		return
+	}
+	if input.Private && !s.requireSpace(w, r, id, current.User.ID, manageRoles) {
 		return
 	}
 	for _, memberID := range input.MemberIDs {
@@ -291,7 +305,7 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current s
 
 func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, manageInvites) {
 		return
 	}
 	token, sum, err := newToken()
@@ -387,11 +401,11 @@ func (s *Server) channelPermissions(w http.ResponseWriter, r *http.Request, curr
 	var permissions channelPermissions
 	err := s.db.QueryRow(r.Context(), `
 		SELECT c.is_private, ARRAY(
-			SELECT m.user_id::text FROM space_members m
+			SELECT m.user_id::text FROM member_access m
 			WHERE m.space_id=c.space_id AND m.role='member' AND c.is_private AND `+channelAccess+`
 			ORDER BY m.user_id)
-		FROM server_channels c JOIN space_members owner ON owner.space_id=c.space_id
-		WHERE c.id=$1 AND owner.user_id=$2 AND owner.role='owner'`, id, current.User.ID).
+		FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND m.manage_roles AND `+channelAccess, id, current.User.ID).
 		Scan(&permissions.Private, &permissions.MemberIDs)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -421,7 +435,7 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current s
 		return
 	}
 	name := strings.TrimSpace(input.Name)
-	if !validText(name, 80) {
+	if (name != "" || input.Permissions == nil) && !validText(name, 80) {
 		fail(w, http.StatusBadRequest, "invalid_channel")
 		return
 	}
@@ -453,12 +467,14 @@ func (s *Server) updateChannel(w http.ResponseWriter, r *http.Request, current s
 	var pgErr *pgconn.PgError
 	var result channel
 	err = tx.QueryRow(ctx, `
-		UPDATE server_channels c SET name=$3,
+		UPDATE server_channels c SET name=coalesce(nullif($3,''),c.name),
 		    topic=COALESCE($4,c.topic), slow_mode_seconds=COALESCE($5,c.slow_mode_seconds),
 		    is_private=COALESCE($6,c.is_private),
 		    allow_members=CASE WHEN $6::boolean IS NULL THEN c.allow_members ELSE false END
-		FROM space_members m
-		WHERE c.id=$1 AND c.space_id=m.space_id AND m.user_id=$2 AND m.role='owner'
+		FROM member_access m
+        WHERE c.id=$1 AND c.space_id=m.space_id AND m.user_id=$2 AND `+channelAccess+`
+        AND (m.manage_roles OR $6::boolean IS NULL)
+        AND (m.manage_channels OR ($3='' AND $4::text IS NULL AND $5::integer IS NULL))
 		RETURNING c.id,c.space_id,c.name,c.kind,c.is_private,c.topic,c.slow_mode_seconds`, id, current.User.ID, name, input.Topic, input.SlowModeSeconds, private).
 		Scan(&result.ID, &result.SpaceID, &result.Name, &result.Kind, &result.Private, &result.Topic, &result.SlowModeSeconds)
 	if access := input.Permissions; err == nil && access != nil {
@@ -513,9 +529,9 @@ func (s *Server) addChannelMember(w http.ResponseWriter, r *http.Request, curren
 	tag, err := s.db.Exec(r.Context(), `
 		INSERT INTO channel_members (channel_id,user_id)
 		SELECT c.id, target.user_id FROM server_channels c
-		JOIN space_members m ON m.space_id=c.space_id AND m.user_id=$2 AND m.role='owner'
+		JOIN member_access m ON m.space_id=c.space_id AND m.user_id=$2 AND m.manage_roles
 		JOIN space_members target ON target.space_id=c.space_id AND target.user_id=$3 AND target.role='member'
-		WHERE c.id=$1 AND c.is_private AND NOT c.allow_members FOR UPDATE OF c
+		WHERE c.id=$1 AND c.is_private AND NOT c.allow_members AND `+channelAccess+` FOR UPDATE OF c
 		ON CONFLICT DO NOTHING`, id, current.User.ID, input.MemberID)
 	switch {
 	case err != nil:

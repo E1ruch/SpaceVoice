@@ -98,6 +98,66 @@ func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, a
 	callJSON(t, guest, voice, "POST", nil, other, 403, nil)
 	do("PATCH", "/roles/defaults", map[string]bool{"can_send": true, "can_voice": true}, 204, nil)
 	callJSON(t, guest, voice, "POST", nil, other, 200, nil)
+	t.Run("delegated permissions", func(t *testing.T) {
+		asGuest := func(method, path string, input any, status int, out any) {
+			t.Helper()
+			callJSON(t, guest, url+path, method, input, other, status, out)
+		}
+		var high, manager, low spaceRole
+		do("POST", "/roles", spaceRole{Name: "Старший"}, 201, &high)
+		do("POST", "/roles", spaceRole{Name: "Куратор", CanView: &no}, 201, &manager)
+		do("PATCH", "/members/"+userID, map[string]string{"role_id": manager.ID}, 204, nil)
+		var visible []channel
+		asGuest("GET", "/channels", nil, 200, &visible)
+		if len(visible) != 0 {
+			t.Fatal(visible)
+		}
+		callJSON(t, guest, chat, "GET", nil, other, 404, nil)
+		callJSON(t, guest, voice, "POST", nil, other, 404, nil)
+		manager.CanView = nil
+		manager.ManageRoles = true
+		do("PATCH", "/roles/"+manager.ID, manager, 200, nil)
+		asGuest("GET", "/roles", nil, 200, nil)
+		asGuest("PATCH", "/roles/"+manager.ID, manager, 404, nil)
+		asGuest("DELETE", "/roles/"+high.ID, nil, 404, nil)
+		asGuest("PATCH", "/roles/defaults", nil, 403, nil)
+		asGuest("PUT", "/roles/order", nil, 403, nil)
+		asGuest("PATCH", "/members/"+userID, nil, 403, nil)
+		asGuest("POST", "/roles", spaceRole{Name: "Помощник"}, 201, &low)
+		low.Name = "Ассистент"
+		asGuest("PATCH", "/roles/"+low.ID, low, 200, nil)
+		low.ManageInvites = true
+		asGuest("PATCH", "/roles/"+low.ID, low, 404, nil)
+		asGuest("DELETE", "/roles/"+low.ID, nil, 204, nil)
+		asGuest("POST", "/invites", nil, 403, nil)
+		asGuest("POST", "/channels", nil, 403, nil)
+		var c channel
+		create := map[string]any{"name": "Тест", "kind": "text"}
+		do("POST", "/channels", create, 201, &c)
+		path := server + "/v1/channels/" + c.ID
+		callJSON(t, guest, path+"/permissions", "GET", nil, other, 200, nil)
+		callJSON(t, guest, path, "PATCH", map[string]string{"name": "Новое"}, other, 404, nil)
+		private := map[string]any{"permissions": map[string]any{"private": true, "member_ids": []string{}}}
+		callJSON(t, guest, path, "PATCH", private, other, 200, nil)
+		callJSON(t, guest, path+"/permissions", "GET", nil, other, 404, nil)
+		manager.ManageRoles = false
+		manager.ManageChannels = true
+		manager.ManageInvites = true
+		do("PATCH", "/roles/"+manager.ID, manager, 200, nil)
+		callJSON(t, guest, path, "DELETE", nil, other, 404, nil)
+		callJSON(t, owner, path, "DELETE", nil, auth, 204, nil)
+		asGuest("POST", "/channels", create, 201, &c)
+		path = server + "/v1/channels/" + c.ID
+		callJSON(t, guest, path, "PATCH", private, other, 404, nil)
+		callJSON(t, guest, path, "PATCH", map[string]string{"name": "Новое"}, other, 200, nil)
+		callJSON(t, guest, path, "DELETE", nil, other, 204, nil)
+		asGuest("POST", "/invites", nil, 201, &inv)
+		asGuest("GET", "/invites", nil, 200, nil)
+		asGuest("DELETE", "/invites/"+inv["id"], nil, 204, nil)
+		do("DELETE", "/roles/"+manager.ID, nil, 204, nil)
+		do("DELETE", "/roles/"+high.ID, nil, 204, nil)
+		asGuest("GET", "/invites", nil, 403, nil)
+	})
 	do("POST", "/bans/"+userID, nil, 204, nil)
 	callJSON(t, guest, chat, "GET", nil, other, 404, nil)
 	do("POST", "/invites", nil, 201, &inv)

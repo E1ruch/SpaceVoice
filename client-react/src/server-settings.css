@@ -1,5 +1,6 @@
 dialog.serverDialog.serverSettings {
-  width: min(800px, calc(100vw - 24px));
+  max-height: 94dvh;
+  width: min(980px, calc(100vw - 24px));
   padding: 26px 28px 28px;
 }
 .settingsColumns {
@@ -59,7 +60,7 @@ dialog.serverDialog.serverSettings {
 }
 .settingsBody {
   min-width: 0;
-  min-height: min(460px, 67dvh);
+  min-height: min(550px, 72dvh);
   font-size: 14px;
 }
 .settingsStack {
@@ -147,7 +148,7 @@ dialog.serverDialog.serverSettings {
 }
 .settingsList {
   overflow: auto;
-  max-height: min(350px, 50dvh);
+  max-height: min(430px, 54dvh);
   scrollbar-width: thin;
 }
 .settingsList > .settingsRow,

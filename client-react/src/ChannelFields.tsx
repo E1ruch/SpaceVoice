@@ -19,7 +19,12 @@ type ChannelFieldsProps = {
   busy: boolean
   error: string
 } & (
-  | { mode: 'create'; initialKind: Channel['kind']; members: Member[] }
+  | {
+      mode: 'create'
+      canSetAccess: boolean
+      initialKind: Channel['kind']
+      members: Member[]
+    }
   | {
       mode: 'channelSettings'
       channel: Channel
@@ -123,7 +128,7 @@ export function ChannelFields(props: ChannelFieldsProps) {
           </div>
         )}
       </div>
-      {props.mode === 'create' && (
+      {props.mode === 'create' && props.canSetAccess && (
         <ChannelAccess
           glass={glass}
           busy={busy}

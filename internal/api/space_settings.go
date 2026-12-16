@@ -12,10 +12,10 @@ import (
 )
 
 func (s *Server) registerSpaceSettings(mux *http.ServeMux) {
-	register := func(pattern string, handle func(http.ResponseWriter, *http.Request, string)) {
+	register := func(pattern string, need permission, handle func(http.ResponseWriter, *http.Request, string)) {
 		mux.HandleFunc(pattern, s.request(s.authenticated(func(w http.ResponseWriter, r *http.Request, current session) {
 			id, ok := pathID(w, r)
-			if !ok || !s.requireSpace(w, r, id, current.User.ID, true) {
+			if !ok || !s.requireSpace(w, r, id, current.User.ID, need) {
 				return
 			}
 			if target := r.PathValue("target"); target != "" && !validUUID(target) {
@@ -25,22 +25,22 @@ func (s *Server) registerSpaceSettings(mux *http.ServeMux) {
 			handle(w, r, id)
 		})))
 	}
-	register("PATCH /v1/spaces/{id}", s.editSpace)
-	register("DELETE /v1/spaces/{id}", s.deleteSpace)
-	register("GET /v1/spaces/{id}/roles", s.listRoles)
-	register("POST /v1/spaces/{id}/roles", s.saveRole)
-	register("GET /v1/spaces/{id}/roles/defaults", s.roleDefaults)
-	register("PATCH /v1/spaces/{id}/roles/defaults", s.roleDefaults)
-	register("PUT /v1/spaces/{id}/roles/order", s.orderRoles)
-	register("PATCH /v1/spaces/{id}/roles/{target}", s.saveRole)
-	register("DELETE /v1/spaces/{id}/roles/{target}", s.deleteRole)
-	register("PATCH /v1/spaces/{id}/members/{target}", s.assignRole)
-	register("DELETE /v1/spaces/{id}/members/{target}", s.removeMember)
-	register("GET /v1/spaces/{id}/invites", s.listInvites)
-	register("DELETE /v1/spaces/{id}/invites/{target}", s.revokeInvite)
-	register("GET /v1/spaces/{id}/bans", s.listBans)
-	register("POST /v1/spaces/{id}/bans/{target}", s.removeMember)
-	register("DELETE /v1/spaces/{id}/bans/{target}", s.unban)
+	register("PATCH /v1/spaces/{id}", ownerOnly, s.editSpace)
+	register("DELETE /v1/spaces/{id}", ownerOnly, s.deleteSpace)
+	register("GET /v1/spaces/{id}/roles", manageRoles, s.listRoles)
+	mux.HandleFunc("POST /v1/spaces/{id}/roles", s.request(s.authenticated(s.saveRole)))
+	register("GET /v1/spaces/{id}/roles/defaults", manageRoles, s.roleDefaults)
+	register("PATCH /v1/spaces/{id}/roles/defaults", ownerOnly, s.roleDefaults)
+	register("PUT /v1/spaces/{id}/roles/order", ownerOnly, s.orderRoles)
+	mux.HandleFunc("PATCH /v1/spaces/{id}/roles/{target}", s.request(s.authenticated(s.saveRole)))
+	mux.HandleFunc("DELETE /v1/spaces/{id}/roles/{target}", s.request(s.authenticated(s.deleteRole)))
+	register("PATCH /v1/spaces/{id}/members/{target}", ownerOnly, s.assignRole)
+	register("DELETE /v1/spaces/{id}/members/{target}", ownerOnly, s.removeMember)
+	register("GET /v1/spaces/{id}/invites", manageInvites, s.listInvites)
+	register("DELETE /v1/spaces/{id}/invites/{target}", manageInvites, s.revokeInvite)
+	register("GET /v1/spaces/{id}/bans", ownerOnly, s.listBans)
+	register("POST /v1/spaces/{id}/bans/{target}", ownerOnly, s.removeMember)
+	register("DELETE /v1/spaces/{id}/bans/{target}", ownerOnly, s.unban)
 }
 
 func (s *Server) editSpace(w http.ResponseWriter, r *http.Request, id string) {
@@ -82,11 +82,15 @@ func (s *Server) editSpace(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 type spaceRole struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Color    string `json:"color"`
-	CanSend  *bool  `json:"can_send"`
-	CanVoice *bool  `json:"can_voice"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Color          string `json:"color"`
+	CanSend        *bool  `json:"can_send"`
+	CanVoice       *bool  `json:"can_voice"`
+	CanView        *bool  `json:"can_view"`
+	ManageChannels bool   `json:"manage_channels"`
+	ManageRoles    bool   `json:"manage_roles"`
+	ManageInvites  bool   `json:"manage_invites"`
 }
 
 type activeInvite struct {
@@ -114,7 +118,7 @@ func settingsList[T any](s *Server, w http.ResponseWriter, r *http.Request, id, 
 }
 
 func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[spaceRole](s, w, r, id, `SELECT id,name,color,can_send,can_voice FROM space_roles WHERE space_id=$1 ORDER BY position,id`)
+	settingsList[spaceRole](s, w, r, id, `SELECT id,name,color,can_send,can_voice,can_view,manage_channels,manage_roles,manage_invites FROM space_roles WHERE space_id=$1 ORDER BY position,id`)
 }
 
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, id string) {
@@ -127,7 +131,16 @@ func (s *Server) listBans(w http.ResponseWriter, r *http.Request, id string) {
 
 var roleColor = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
 
-func (s *Server) saveRole(w http.ResponseWriter, r *http.Request, id string) {
+// Compare both sort keys, including when concurrent inserts share a position.
+const lowerRole = `(m.role='owner' OR EXISTS (
+    SELECT 1 FROM space_roles highest WHERE highest.space_id=m.space_id
+    AND highest.id=m.role_ids[1]::uuid AND (highest.position,highest.id)<(r.position,r.id)))`
+
+func (s *Server) saveRole(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, manageRoles) {
+		return
+	}
 	var role spaceRole
 	if !readJSON(w, r, &role) {
 		return
@@ -140,12 +153,25 @@ func (s *Server) saveRole(w http.ResponseWriter, r *http.Request, id string) {
 		fail(w, http.StatusBadRequest, "invalid_role")
 		return
 	}
-	sql := `INSERT INTO space_roles(space_id,name,can_send,can_voice,color,position)
-        VALUES ($1,$2,$3,$4,$5,(SELECT COALESCE(max(position),0)+1 FROM space_roles WHERE space_id=$1)) RETURNING id`
+	// A manager cannot grant additional management capabilities to themselves
+	// through a lower role. Existing grants can be retained when renaming.
+	const actor = `m.space_id=$1 AND m.user_id=$10 AND m.manage_roles`
+	sql := `INSERT INTO space_roles(space_id,name,can_send,can_voice,color,can_view,manage_channels,manage_roles,manage_invites,position)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,(SELECT COALESCE(max(position),0)+1 FROM space_roles WHERE space_id=$1)
+        FROM member_access m WHERE ` + actor + `
+        AND (NOT $7 OR m.manage_channels) AND (NOT $9 OR m.manage_invites) RETURNING id`
 	status := http.StatusCreated
-	args := []any{id, role.Name, role.CanSend, role.CanVoice, role.Color}
+	args := []any{id, role.Name, role.CanSend, role.CanVoice, role.Color, role.CanView, role.ManageChannels, role.ManageRoles, role.ManageInvites, current.User.ID}
 	if target := r.PathValue("target"); target != "" {
-		sql = `UPDATE space_roles SET name=$2,can_send=$3,can_voice=$4,color=$5 WHERE space_id=$1 AND id=$6 RETURNING id`
+		if !validUUID(target) {
+			fail(w, http.StatusBadRequest, "invalid_id")
+			return
+		}
+		sql = `UPDATE space_roles r SET name=$2,can_send=$3,can_voice=$4,color=$5,can_view=$6,
+            manage_channels=$7,manage_roles=$8,manage_invites=$9 FROM member_access m
+            WHERE r.space_id=$1 AND r.id=$11 AND ` + actor + ` AND ` + lowerRole + `
+            AND (NOT $7 OR r.manage_channels OR m.manage_channels)
+            AND (NOT $9 OR r.manage_invites OR m.manage_invites) RETURNING r.id`
 		status = http.StatusOK
 		args = append(args, target)
 	}
@@ -174,8 +200,18 @@ func (s *Server) changeSetting(w http.ResponseWriter, r *http.Request, sql strin
 	}
 }
 
-func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request, id string) {
-	s.changeSetting(w, r, "DELETE FROM space_roles WHERE space_id=$1 AND id=$2", id, r.PathValue("target"))
+func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request, current session) {
+	id, ok := pathID(w, r)
+	if !ok || !s.requireSpace(w, r, id, current.User.ID, manageRoles) {
+		return
+	}
+	target := r.PathValue("target")
+	if !validUUID(target) {
+		fail(w, http.StatusBadRequest, "invalid_id")
+		return
+	}
+	s.changeSetting(w, r, `DELETE FROM space_roles r USING member_access m
+        WHERE r.space_id=$1 AND r.id=$2 AND m.space_id=$1 AND m.user_id=$3 AND m.manage_roles AND `+lowerRole, id, target, current.User.ID)
 }
 
 func (s *Server) revokeInvite(w http.ResponseWriter, r *http.Request, id string) {

@@ -79,7 +79,7 @@ for (const width of [1100, 320]) {
         .getByRole('button', { name, exact: true })
     await open()
     await expect(d).toBeInViewport({ ratio: 1 })
-    if (width > 620) expect((await d.boundingBox())!.width).toBe(800)
+    if (width >= 1004) expect((await d.boundingBox())!.width).toBe(980)
     expect(await d.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
       true,
     )
@@ -89,6 +89,7 @@ for (const width of [1100, 320]) {
     await tab('Роли').click()
     await button('Создать роль').click()
     await d.getByLabel('Название роли').fill('Читатель')
+    await d.getByRole('button', { name: /Общение/ }).click()
     await d
       .getByRole('radiogroup', { name: 'Отправлять сообщения' })
       .getByRole('radio', { name: 'Запретить' })

@@ -5,8 +5,20 @@ export type Space = {
   id: string
   name: string
   role: 'owner' | 'member'
+  manage_channels?: boolean
+  manage_roles?: boolean
+  manage_invites?: boolean
   logo?: string
   description?: string
+}
+export function accessFor(space?: Space) {
+  const owner = space?.role === 'owner'
+  return {
+    owner,
+    channels: owner || !!space?.manage_channels,
+    roles: owner || !!space?.manage_roles,
+    invites: owner || !!space?.manage_invites,
+  }
 }
 export type Member = Pick<User, 'id' | 'display_name'> &
   Pick<Space, 'role'> & { role_ids?: string[]; color?: string }
@@ -50,6 +62,7 @@ const errors: Record<string, string> = {
   space_banned: 'Вам заблокирован доступ к этому серверу.',
   send_denied: 'Ваша роль не позволяет отправлять сообщения.',
   voice_denied: 'Ваша роль не позволяет подключаться к голосовым каналам.',
+  permission_denied: 'Недостаточно прав для этого действия.',
   owner_required: 'Это действие доступно только владельцу.',
   space_not_found: 'Сервер недоступен.',
   channel_not_found: 'Канал недоступен.',

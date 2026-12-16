@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useCallback, useRef, useState, type ReactNode } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
   ArrowDown01Icon,
@@ -20,6 +20,7 @@ import { ServerSettings, serverSettings } from './ServerSettings'
 import { Header, Search, ServerMenu, useGlass } from './glass'
 import { useQueryClient } from '@tanstack/react-query'
 import {
+  accessFor,
   useList,
   explain,
   type Space,
@@ -81,12 +82,24 @@ export function App({
   const [members, setMembers] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
-  const [dialog, setDialog] = useState<Dialog>()
+  const [dialog, setDialog] = useState<Dialog | undefined>(() => {
+    const inviteCode = new URLSearchParams(location.hash.slice(1)).get('invite')
+    return inviteCode ? { title: add, inviteCode } : undefined
+  })
+  useEffect(() => {
+    if (dialog?.inviteCode)
+      history.replaceState(
+        history.state,
+        '',
+        location.pathname + location.search,
+      )
+  }, [dialog?.inviteCode])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const searchButton = useRef<HTMLDivElement>(null)
   const spaces = useList<Space>(user, 'spaces')
   const space = spaces.data?.find((s) => s.id === selected) ?? spaces.data?.[0]
-  const owner = space?.role === 'owner'
+  const access = accessFor(space)
+  const settings = access.roles || access.invites
   const channels = useList<Channel>(
     user,
     space ? 'spaces/' + space.id + '/channels' : '',
@@ -139,7 +152,12 @@ export function App({
       run: () => open(serverSettings),
     },
     { label: 'Создать категорию', icon: icon(Layers01Icon) },
-  ]
+  ].filter(({ label }) => {
+    if (label === invite) return access.invites
+    if (label === create) return access.channels
+    if (label === serverSettings) return settings
+    return access.owner
+  })
   function group(label: string, kind: Channel['kind']) {
     const id = space?.id + label
     return (
@@ -153,7 +171,7 @@ export function App({
             {icon(ArrowDown01Icon, 15)}
             {label}
           </button>
-          {owner &&
+          {access.channels &&
             action(create, Add01Icon, () => open(create, undefined, kind))}
         </div>
         {!collapsed[id] &&
@@ -178,18 +196,22 @@ export function App({
                   )}
                   <span>{c.name}</span>
                 </button>
-                {owner && (
+                {(access.channels ||
+                  access.roles ||
+                  (!c.private && access.invites)) && (
                   <div className="channelTools">
-                    {action(
-                      (c.private ? grant : invite) + ' · ' + c.name,
-                      UserAdd01Icon,
-                      () => open(c.private ? grant : invite, c),
-                    )}
-                    {action(
-                      channelSettings + ' · ' + c.name,
-                      Settings02Icon,
-                      () => open(channelSettings, c),
-                    )}
+                    {(c.private ? access.roles : access.invites) &&
+                      action(
+                        (c.private ? grant : invite) + ' · ' + c.name,
+                        UserAdd01Icon,
+                        () => open(c.private ? grant : invite, c),
+                      )}
+                    {(access.channels || access.roles) &&
+                      action(
+                        channelSettings + ' · ' + c.name,
+                        Settings02Icon,
+                        () => open(channelSettings, c),
+                      )}
                   </div>
                 )}
               </div>
@@ -292,7 +314,7 @@ export function App({
             </div>
             <aside>
               <div className="line top">
-                {owner ? (
+                {actions.length > 0 ? (
                   <>
                     <ServerMenu
                       key={space.id}
@@ -303,7 +325,8 @@ export function App({
                       <span title={space.name}>{space.name}</span>
                       {icon(ArrowDown01Icon)}
                     </ServerMenu>
-                    {action(invite, UserAdd01Icon, () => open(invite))}
+                    {access.invites &&
+                      action(invite, UserAdd01Icon, () => open(invite))}
                   </>
                 ) : (
                   <b className="spaceName" title={space.name}>
@@ -413,7 +436,7 @@ export function App({
           )}
         </div>
       )}
-      {dialog?.title === serverSettings && space && owner && (
+      {dialog?.title === serverSettings && space && settings && (
         <ServerSettings
           key={space.id}
           space={space}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   api,
+  accessFor,
   ApiError,
   explain,
   type Channel,
@@ -12,6 +13,7 @@ import { LogoField, useLogoField } from './LogoField'
 import { GlassActionButton } from '@/components/liquid-glass'
 import { DialogInput } from './DialogInput'
 import { GlassMenuBasic } from './components/glass-menu-basic'
+import { InviteLink } from './InviteLink'
 import { ChannelFields } from './ChannelFields'
 import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -28,7 +30,12 @@ export const create = 'Создать канал'
 export const add = 'Добавить сервер'
 export const channelSettings = 'Настройки канала'
 export const grant = 'Выдать доступ'
-export type Dialog = { title: string; target?: Channel; kind?: Channel['kind'] }
+export type Dialog = {
+  title: string
+  inviteCode?: string
+  target?: Channel
+  kind?: Channel['kind']
+}
 type Props = {
   glass: boolean
   dialog: Dialog
@@ -43,7 +50,7 @@ type Props = {
 }
 export function Dialogs({
   glass,
-  dialog: { title, target, kind },
+  dialog: { title, target, kind, inviteCode },
   user,
   space,
   members,
@@ -58,10 +65,13 @@ export function Dialogs({
   const [deleteError, setDeleteError] = useState('')
   const [shareLink, setShareLink] = useState('')
   const modal = useRef<HTMLDialogElement>(null)
-  const [section, setSection] = useState<'overview' | 'permissions'>('overview')
-  const [join, setJoin] = useState(false)
+  const access = accessFor(space)
+  const [section, setSection] = useState<'overview' | 'permissions'>(
+    access.channels ? 'overview' : 'permissions',
+  )
+  const [join, setJoin] = useState(!!inviteCode)
   const [serverName, setServerName] = useState('')
-  const [code, setCode] = useState('')
+  const [code, setCode] = useState(inviteCode ?? '')
   const [added, setAdded] = useState(false)
   const addedId = useRef('')
   const [busy, setBusy] = useState(false)
@@ -193,13 +203,16 @@ export function Dialogs({
         break
       }
       case channelSettings:
+        if (!access.channels && !data.has('privacy')) break
         saveChannel(
           await api<Channel>(
             'channels/' + target!.id,
             {
-              name: value('name'),
-              topic: data.get('topic'),
-              slow_mode_seconds: Number(data.get('slow_mode_seconds')),
+              ...(access.channels && {
+                name: value('name'),
+                topic: data.get('topic'),
+                slow_mode_seconds: Number(data.get('slow_mode_seconds')),
+              }),
               permissions: data.has('privacy')
                 ? {
                     private: value('privacy') === 'true',
@@ -238,7 +251,7 @@ export function Dialogs({
         <b id="dialog-title" className="mr-auto">
           {title}
         </b>
-        {title === channelSettings && target && (
+        {title === channelSettings && access.channels && target && (
           <GlassMenuBasic
             glass={glass}
             disabled={busy}
@@ -327,7 +340,7 @@ export function Dialogs({
           }}
         />
       )}
-      {title === channelSettings && (
+      {title === channelSettings && access.roles && access.channels && (
         <GlassTabsBasic
           label="Раздел настроек"
           name="section"
@@ -395,7 +408,7 @@ export function Dialogs({
                   placeholder="Вставьте код"
                 />
                 <p className="hint">
-                  Одноразовый код можно получить у владельца сервера.
+                  Для входа нужен одноразовый код приглашения.
                 </p>
               </div>
             </>
@@ -426,8 +439,9 @@ export function Dialogs({
                     }
                   }}
                 >
-                  Скопировать
+                  Скопировать код
                 </button>
+                <InviteLink code={result.code} />
               </>
             ) : (
               <p>Создайте одноразовое приглашение на сервер «{space?.name}».</p>
@@ -435,6 +449,7 @@ export function Dialogs({
           {title === create && (
             <ChannelFields
               mode="create"
+              canSetAccess={access.roles}
               glass={glass}
               busy={busy}
               initialKind={kind ?? 'text'}

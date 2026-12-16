@@ -25,8 +25,8 @@ func (s *Server) copyChannel(w http.ResponseWriter, r *http.Request, current ses
 	var name string
 	err = tx.QueryRow(ctx, `
 		SELECT c.space_id,c.kind,c.name,c.is_private,c.allow_members,c.topic,c.slow_mode_seconds
-		FROM server_channels c JOIN space_members m ON c.space_id=m.space_id
-		WHERE c.id=$1 AND m.user_id=$2 AND m.role='owner' FOR UPDATE OF c`, id, current.User.ID).
+		FROM server_channels c JOIN member_access m ON c.space_id=m.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND m.manage_channels AND `+channelAccess+` FOR UPDATE OF c`, id, current.User.ID).
 		Scan(&result.SpaceID, &result.Kind, &name, &result.Private, &allowMembers, &result.Topic, &result.SlowModeSeconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, http.StatusNotFound, "channel_not_found")
@@ -98,8 +98,8 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request, current s
 	defer rollback(tx)
 	var locked string
 	err = tx.QueryRow(ctx, `
-		SELECT c.id FROM server_channels c JOIN space_members m ON c.space_id=m.space_id
-		WHERE c.id=$1 AND m.user_id=$2 AND m.role='owner' FOR UPDATE OF c`, id, current.User.ID).Scan(&locked)
+		SELECT c.id FROM server_channels c JOIN member_access m ON c.space_id=m.space_id
+		WHERE c.id=$1 AND m.user_id=$2 AND m.manage_channels AND `+channelAccess+` FOR UPDATE OF c`, id, current.User.ID).Scan(&locked)
 	if errors.Is(err, pgx.ErrNoRows) {
 		fail(w, http.StatusNotFound, "channel_not_found")
 		return

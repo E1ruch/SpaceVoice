@@ -9,11 +9,12 @@ import (
 
 func (s *Server) roleDefaults(w http.ResponseWriter, r *http.Request, id string) {
 	var input struct {
+		CanView  *bool `json:"can_view"`
 		CanSend  *bool `json:"can_send"`
 		CanVoice *bool `json:"can_voice"`
 	}
 	if r.Method == http.MethodGet {
-		err := s.db.QueryRow(r.Context(), "SELECT default_send,default_voice FROM spaces WHERE id=$1", id).Scan(&input.CanSend, &input.CanVoice)
+		err := s.db.QueryRow(r.Context(), "SELECT default_view,default_send,default_voice FROM spaces WHERE id=$1", id).Scan(&input.CanView, &input.CanSend, &input.CanVoice)
 		if err != nil {
 			s.databaseError(w, r, err)
 			return
@@ -28,7 +29,7 @@ func (s *Server) roleDefaults(w http.ResponseWriter, r *http.Request, id string)
 		fail(w, http.StatusBadRequest, "invalid_role")
 		return
 	}
-	s.changeSetting(w, r, "UPDATE spaces SET default_send=$2,default_voice=$3 WHERE id=$1", id, *input.CanSend, *input.CanVoice)
+	s.changeSetting(w, r, "UPDATE spaces SET default_send=$2,default_voice=$3,default_view=coalesce($4,default_view) WHERE id=$1", id, *input.CanSend, *input.CanVoice, input.CanView)
 }
 
 func roleIDsValid(ids []string) bool {

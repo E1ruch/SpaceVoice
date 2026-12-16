@@ -21,6 +21,7 @@ import {
 } from './Roles'
 import {
   api,
+  accessFor,
   ApiError,
   explain,
   useList,
@@ -30,6 +31,7 @@ import {
 } from './api'
 import { LogoField, useLogoField } from './LogoField'
 import { DialogInput } from './DialogInput'
+import { InviteLink } from './InviteLink'
 import { Avatar } from './Chat'
 import './server-settings.css'
 
@@ -106,7 +108,14 @@ export function ServerSettings({
 }) {
   const modal = useRef<HTMLDialogElement>(null)
   const client = useQueryClient()
-  const [page, setPage] = useState<Page>('Обзор')
+  const access = accessFor(space)
+  const availablePages = pages.filter(
+    ([label]) =>
+      access.owner ||
+      (label === 'Роли' && access.roles) ||
+      (label === 'Приглашения' && access.invites),
+  )
+  const [page, setPage] = useState<Page>(availablePages[0][0])
   const [name, setName] = useState(space.name)
   const [description, setDescription] = useState(space.description ?? '')
   const logo = useLogoField(space.logo)
@@ -340,6 +349,8 @@ export function ServerSettings({
     if (editRole)
       return (
         <RoleEditor
+          access={access}
+          defaultView={defaults.data?.can_view ?? true}
           glass={glass}
           busy={busy}
           role={editRole}
@@ -354,7 +365,11 @@ export function ServerSettings({
               if (id === 'defaults') {
                 await api(
                   path + '/roles/defaults',
-                  { can_send: body.can_send, can_voice: body.can_voice },
+                  {
+                    can_send: body.can_send,
+                    can_voice: body.can_voice,
+                    can_view: body.can_view,
+                  },
                   'PATCH',
                 )
                 await defaults.refetch()
@@ -374,6 +389,8 @@ export function ServerSettings({
       )
     return (
       <RoleList
+        owner={access.owner}
+        highestID={members.data?.find((m) => m.id === user.id)?.role_ids?.[0]}
         glass={glass}
         busy={busy}
         roles={roles.data ?? []}
@@ -457,7 +474,11 @@ export function ServerSettings({
                 Копировать
               </button>
             </div>
-            <p>Скопируйте код до закрытия настроек.</p>
+            <InviteLink key={newInvite.id} code={newInvite.code} />
+            <p>
+              Скопируйте ссылку или код до закрытия настроек. Они действуют один
+              раз.
+            </p>
           </div>
         )}
         <div className="settingsList">
@@ -615,7 +636,7 @@ export function ServerSettings({
           aria-label="Разделы настроек сервера"
           className="settingsNav"
         >
-          {pages.map(([label, shape]) => (
+          {availablePages.map(([label, shape]) => (
             <button
               type="button"
               key={label}

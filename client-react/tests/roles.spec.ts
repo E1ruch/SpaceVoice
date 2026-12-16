@@ -3,6 +3,7 @@ import { mockApi } from './api'
 for (const width of [1150, 320]) {
   test('Иерархия ролей ' + width, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 820 })
+    if (width === 320) await page.emulateMedia({ reducedMotion: 'reduce' })
     await mockApi(page)
     let roles = ['Организаторы', 'Модераторы', 'Поддержка', 'Гости'].map(
       (name, i) => ({
@@ -103,11 +104,45 @@ for (const width of [1150, 320]) {
     await expect(btn('Модераторы (копия)')).toHaveCount(0)
     await btn('Изменить роль · Гости').click()
     await btn('Цвет #FF985D').click()
+    const switches = d.getByRole('switch')
+    await expect(switches).toHaveCount(2)
+    await expect(switches.first()).toBeChecked()
+    for (const toggle of await switches.all()) await toggle.click()
+    const membersSection = d.getByRole('button', {
+      name: /Участники.*Роли и приглашения/,
+    })
+    await membersSection.click()
+    await expect(
+      d.getByRole('switch', { name: 'Управлять ролями' }),
+    ).toBeVisible()
+    await d.getByRole('switch', { name: 'Управлять ролями' }).click()
+    await d.getByRole('switch', { name: 'Управлять приглашениями' }).click()
+    await expect(
+      d.getByRole('button', { name: /Сервер.*Просмотр/ }),
+    ).toHaveAttribute('aria-expanded', 'false')
+    await page.waitForTimeout(600)
+    if (width === 1150) {
+      await expect(btn('Сохранить')).toBeInViewport({ ratio: 1 })
+      const panel = d.locator('.roleEditorScroll')
+      expect(
+        await panel.evaluate((el) => el.scrollHeight <= el.clientHeight),
+      ).toBe(true)
+    }
     await d.screenshot({ path: info.outputPath('editor.png') })
     await btn('Сохранить').click()
     await expect(btn('Гости')).toBeVisible()
     expect(roles.find((r) => r.id === '3')?.color).toBe('#FF985D')
+    expect(roles.find((r) => r.id === '3')).toMatchObject({
+      can_view: false,
+      manage_roles: true,
+      manage_channels: true,
+      manage_invites: true,
+    })
     await d.getByRole('button', { name: /Права по умолчанию/ }).click()
+    await expect(
+      d.getByRole('button', { name: /Участники.*Роли и приглашения/ }),
+    ).toHaveCount(0)
+    await d.getByRole('button', { name: /Общение/ }).click()
     await d
       .getByRole('radiogroup', { name: 'Входить в голосовые каналы' })
       .getByRole('radio', { name: 'Запретить' })
@@ -117,3 +152,61 @@ for (const width of [1150, 320]) {
     expect(defaults.can_voice).toBe(false)
   })
 }
+
+test('Делегирование управления ролями без управления каналами', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.route('**/v1/spaces', (route) =>
+    route.fulfill({
+      json: [{ id: 'a', name: 'Орбита', role: 'member', manage_roles: true }],
+    }),
+  )
+  await page.route('**/v1/spaces/a/members', (route) =>
+    route.fulfill({
+      json: [
+        { id: '4', display_name: 'Олег', role: 'member', role_ids: ['1'] },
+      ],
+    }),
+  )
+  await page.route('**/v1/spaces/a/roles', (route) =>
+    route.fulfill({
+      json: ['Старший', 'Куратор', 'Помощник'].map((name, i) => ({
+        name,
+        id: String(i),
+        color: '#78A9FF',
+        can_send: null,
+        can_voice: null,
+      })),
+    }),
+  )
+  await page.route('**/v1/spaces/a/roles/defaults', (route) =>
+    route.fulfill({
+      json: { can_view: true, can_send: true, can_voice: true },
+    }),
+  )
+  await page.goto('/')
+  await expect(page.getByLabel('Создать канал')).toHaveCount(0)
+  await page.locator('.server').click()
+  await page.locator('.popup').getByText('Настройки сервера').click()
+  const d = page.getByRole('dialog')
+  await expect(d.locator('.settingsNav button')).toHaveText(['Роли'])
+  await expect(d.getByLabel('Изменить роль · Старший')).toBeDisabled()
+  await expect(d.getByLabel('Изменить роль · Куратор')).toBeDisabled()
+  await d.getByLabel('Изменить роль · Помощник').click()
+  await expect(
+    d.getByRole('switch', { name: 'Управление каналами' }),
+  ).toBeDisabled()
+  await d.getByLabel('Закрыть').click()
+  await page.locator('.channelRow').first().hover()
+  await page.getByLabel('Настройки канала · общий').click()
+  await expect(d.getByRole('switch', { name: 'Приватный канал' })).toBeVisible()
+  await expect(d.getByLabel('Действия с каналом')).toHaveCount(0)
+})
+test('Ссылка заполняет код и ждёт подтверждения', async ({ page }) => {
+  const requests = await mockApi(page)
+  await page.goto('/#invite=ABC')
+  await expect(page.getByLabel('Код приглашения')).toHaveValue('ABC')
+  expect(requests.some((r) => r.path === 'invites/accept')).toBe(false)
+  expect(new URL(page.url()).hash).toBe('')
+})
