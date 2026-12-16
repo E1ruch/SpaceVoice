@@ -67,8 +67,7 @@ test('Приглашение, приватный голосовой канал, 
   await page
     .getByRole('button', { name: 'Пригласить на сервер', exact: true })
     .click()
-  await page.getByText('Создать код').click()
-  await expect(page.getByLabel('Одноразовый код')).toHaveValue('ABC')
+  await expect(page.getByLabel('Код приглашения')).toHaveValue('ABC')
   await page.keyboard.press('Escape')
   await page.locator('.server').click()
   await page.locator('.popup').getByText('Создать канал').click()

@@ -27,6 +27,7 @@ import (
 )
 
 type Config struct {
+	InviteKey     []byte
 	TrustedProxy  string
 	Origin        string
 	LiveKitURL    string
@@ -48,6 +49,9 @@ type Server struct {
 }
 
 func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) {
+	if len(config.InviteKey) < 32 {
+		return nil, errors.New("invite key must have at least 32 bytes")
+	}
 	origin, err := url.Parse(config.Origin)
 	if err != nil || origin.Hostname() == "" || origin.User != nil || origin.Path != "" ||
 		origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" ||

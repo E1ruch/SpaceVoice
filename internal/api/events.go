@@ -204,7 +204,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		s.readEvents(ctx, conn, client, current.User.ID)
 	}()
-	s.writeEvents(ctx, conn, client)
+	var presence string
+	if r.URL.Query().Get("temporary") == "1" {
+		presence = current.User.ID
+	}
+	s.writeEvents(ctx, conn, client, presence)
 	cancel()
 	<-readDone
 }
@@ -251,9 +255,17 @@ func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *s
 	}
 }
 
-func (s *Server) writeEvents(ctx context.Context, conn *websocket.Conn, client *subscriber) {
-	heartbeat := time.NewTicker(30 * time.Second)
+func (s *Server) writeEvents(ctx context.Context, conn *websocket.Conn, client *subscriber, presence string) {
+	period := 30 * time.Second
+	if presence != "" {
+		period = 20 * time.Second
+	}
+	heartbeat := time.NewTimer(period)
 	defer heartbeat.Stop()
+	if presence != "" {
+		// Renew immediately when a guest reconnects near the end of the grace period.
+		heartbeat.Reset(0)
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -266,8 +278,13 @@ func (s *Server) writeEvents(ctx context.Context, conn *websocket.Conn, client *
 				return
 			}
 		case <-heartbeat.C:
+			heartbeat.Reset(period)
 			ping, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := conn.Ping(ping)
+			if err == nil && presence != "" {
+				_, err = s.db.Exec(ping, `UPDATE space_members SET temporary_until=now()+interval '60 seconds'
+                    WHERE user_id=$1 AND temporary_until>now()`, presence)
+			}
 			cancel()
 			if err != nil {
 				return
@@ -317,6 +334,7 @@ func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
 	workers, stop := context.WithCancel(ctx)
 	q := newDeliveryQueue(workers, &s.hub, s.loadEvent)
 	q.wg.Go(func() { s.pruneLimits(workers) })
+	q.wg.Go(func() { s.pruneGuests(workers) })
 	defer func() {
 		s.hub.setReady(false)
 		stop()
@@ -369,4 +387,37 @@ func (s *Server) pruneLimits(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// A lease survives a tab refresh or a short network interruption. Any open
+// client can renew it. Assignment of a role clears the deadline permanently.
+func (s *Server) pruneGuests(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := s.expireGuests(ctx); err != nil && ctx.Err() == nil {
+				s.log.Warn("guest cleanup failed", "error_type", errorType(err))
+			}
+		}
+	}
+}
+
+func (s *Server) expireGuests(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, `WITH expired AS (
+    SELECT space_id,user_id FROM space_members WHERE temporary_until<=now() AND role='member'
+    ORDER BY temporary_until LIMIT 500 FOR UPDATE SKIP LOCKED
+ ), removed AS (
+    DELETE FROM space_members m USING expired e WHERE m.space_id=e.space_id AND m.user_id=e.user_id
+    RETURNING m.space_id,m.user_id
+ ), grants AS (
+    DELETE FROM channel_members cm USING removed r,server_channels c
+    WHERE cm.channel_id=c.id AND cm.user_id=r.user_id AND c.space_id=r.space_id
+ )
+ SELECT pg_notify('spacevoice_events','permissions:'||id::text) FROM server_channels
+ WHERE space_id IN (SELECT space_id FROM removed) AND kind='text'`)
+	return err
 }

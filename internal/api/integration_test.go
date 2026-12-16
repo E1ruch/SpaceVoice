@@ -94,7 +94,7 @@ func TestChatAcrossReplicas(t *testing.T) {
 	t.Cleanup(otherPool.Close)
 	const origin = "http://localhost:3000"
 	const mediaSecret = "local-testing-only-secret-for-livekit"
-	config := Config{Origin: origin, LiveKitURL: "ws://localhost:7880", LiveKitKey: "dev-key", LiveKitSecret: mediaSecret}
+	config := Config{InviteKey: []byte("test-only-shared-invite-key-123456"), Origin: origin, LiveKitURL: "ws://localhost:7880", LiveKitKey: "dev-key", LiveKitSecret: mediaSecret}
 	first := testReplica(t, ctx, pool, config, schema+"_first")
 	eventListener := schema + "_second"
 	second := testReplica(t, ctx, otherPool, config, eventListener)
@@ -133,6 +133,7 @@ func TestChatAcrossReplicas(t *testing.T) {
 		t.Fatal("logo not preserved across replicas")
 	}
 	testSpaceSettings(t, first, browser, native, browserHeaders, nativeHeaders, member.User.ID)
+	testInvites(t, pool, first, browser, native, browserHeaders, nativeHeaders, member.User.ID)
 	var channels []channel
 	spaceURL := first + "/v1/spaces/" + group.ID
 	callJSON(t, browser, spaceURL+"/channels", http.MethodGet, nil, browserHeaders, http.StatusOK, &channels)
@@ -597,7 +598,7 @@ func testSharedLimits(t *testing.T, first, second *pgxpool.Pool, origin string) 
 	t.Helper()
 	var replicas []*Server
 	for _, db := range []*pgxpool.Pool{first, second} {
-		s, err := New(db, slog.Default(), Config{Origin: origin, TrustedProxy: "192.0.2.1"})
+		s, err := New(db, slog.Default(), Config{InviteKey: []byte("test-only-shared-invite-key-123456"), Origin: origin, TrustedProxy: "192.0.2.1"})
 		if err != nil {
 			t.Fatal(err)
 		}

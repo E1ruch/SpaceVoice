@@ -1,0 +1,170 @@
+dialog.serverDialog.inviteDialog {
+  width: min(506px, calc(100vw - 24px));
+  font-size: 14px;
+}
+.inviteDialog .line {
+  justify-content: space-between;
+}
+.inviteDialog p {
+  font-size: 13px;
+  color: var(--sv-secondary);
+  line-height: 1.5;
+  margin: 6px 0 0;
+}
+.inviteDialog .inviteServer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  margin: 4px 0 22px;
+}
+.inviteChoices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.inviteDialog select,
+.inviteRoles,
+.inviteAddress,
+.inviteCode {
+  background: #ffffff0b;
+  border: 1px solid #ffffff17;
+  border-radius: 20px;
+  color: white;
+}
+.inviteDialog select {
+  height: 48px;
+  padding: 0 12px;
+  color-scheme: dark;
+  min-width: 0;
+}
+.inviteRoles {
+  margin-top: 8px;
+}
+.inviteRoles summary,
+.inviteRoles label,
+.inviteTemporary > div,
+.inviteTemporary > label,
+.inviteCode,
+.inviteAddress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inviteRoles summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 0 16px;
+}
+.inviteRoles summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.inviteRoles[open] svg {
+  transform: rotate(180deg);
+}
+.inviteRoles > div {
+  max-height: 140px;
+  overflow: auto;
+  padding: 0 16px 8px;
+  scrollbar-width: thin;
+}
+.inviteRoles label {
+  justify-content: flex-start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  min-height: 32px;
+}
+.inviteDialog input[type='checkbox'] {
+  accent-color: #0a84ff;
+  width: 17px;
+  height: 17px;
+}
+.inviteTemporary {
+  border-top: 1px solid #ffffff17;
+  padding-top: 14px;
+}
+.inviteTemporary > div {
+  width: 100%;
+}
+.inviteAddress,
+.inviteCode {
+  margin-top: 8px;
+  padding: 5px 5px 5px 14px;
+  border-radius: 16px;
+  background: #0004;
+}
+.inviteAddress input,
+.inviteCode input {
+  width: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  outline-offset: 3px;
+}
+.inviteCode input {
+  font-family: monospace;
+  font-size: 15px;
+  letter-spacing: 1px;
+}
+.inviteAddress button,
+.inviteCode button {
+  font-size: 13px;
+  font-weight: 550;
+  background: #0a84ff;
+  padding: 10px 14px;
+  border-radius: 12px;
+}
+.inviteCode button {
+  background: #ffffff12;
+}
+@media (max-width: 480px) {
+  .inviteChoices {
+    grid-template-columns: 1fr;
+  }
+  .inviteDialog .settingsFooter {
+    gap: 4px;
+  }
+  .inviteDialog .settingsSecondary {
+    min-width: 0;
+    padding: 0 8px;
+  }
+}
+.inviteRow {
+  flex-wrap: wrap;
+}
+.inviteRow > div:first-child {
+  flex: 1 1 200px;
+}
+.inviteCopyActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.inviteCopyActions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 20px;
+  padding: 7px 12px;
+  background: #ffffff0d;
+  box-shadow: inset 0 0 0 1px #ffffff12;
+  font-size: 13px;
+  font-weight: 500;
+  min-width: 84px;
+}
+.inviteCopyActions button svg {
+  color: #69b1ff;
+}
+.inviteCopyActions button:hover {
+  background: #ffffff18;
+}
+.inviteCopyActions button[data-copied],
+.inviteCopyActions button[data-copied] svg {
+  color: #64d695;
+}

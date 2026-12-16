@@ -60,7 +60,12 @@ func run(logger *slog.Logger) error {
 		return migrations.Up(migrationCtx, pool)
 	}
 
+	key, err := inviteKey()
+	if err != nil {
+		return err
+	}
 	app, err := api.New(pool, logger, api.Config{
+		InviteKey:     key,
 		TrustedProxy:  os.Getenv("TRUSTED_PROXY_IP"),
 		Origin:        strings.TrimRight(env("APP_ORIGIN", "http://localhost:3000"), "/"),
 		LiveKitURL:    os.Getenv("LIVEKIT_URL"),

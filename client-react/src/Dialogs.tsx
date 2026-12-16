@@ -13,7 +13,7 @@ import { LogoField, useLogoField } from './LogoField'
 import { GlassActionButton } from '@/components/liquid-glass'
 import { DialogInput } from './DialogInput'
 import { GlassMenuBasic } from './components/glass-menu-basic'
-import { InviteLink } from './InviteLink'
+import { inviteFromInput } from './InviteLink'
 import { ChannelFields } from './ChannelFields'
 import { GlassTabsBasic, serverModes } from './components/glass-tabs-basic'
 import { HugeiconsIcon } from '@hugeicons/react'
@@ -78,7 +78,6 @@ export function Dialogs({
   const [error, setError] = useState('')
   const logoField = useLogoField()
   const { logo, processing, logoError } = logoField
-  const [result, setResult] = useState<{ code: string; expires_at: string }>()
   const [notice, setNotice] = useState('')
   const candidates = members.filter((m) => m.role === 'member')
   const path = 'spaces/' + space?.id
@@ -111,7 +110,7 @@ export function Dialogs({
     const id = join
       ? (
           await api<{ space_id: string }>('invites/accept', {
-            code: code.trim(),
+            code: inviteFromInput(code.trim()),
           })
         ).space_id
       : (await api<Space>('spaces', { name: serverName.trim(), logo })).id
@@ -131,7 +130,6 @@ export function Dialogs({
     title === create || title === channelSettings || title === grant
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
-    [invite]: 'Создать код',
     Профиль: 'Выйти',
   }
   async function channelAction(channel: Channel, action: 'copy' | 'delete') {
@@ -183,9 +181,6 @@ export function Dialogs({
       case 'Профиль':
         await api('auth/logout', {})
         endSession()
-        return
-      case invite:
-        setResult(await api(path + '/invites', {}))
         return
       case create: {
         const name = value('name')
@@ -405,47 +400,14 @@ export function Dialogs({
                   spellCheck={false}
                   value={code}
                   onValueChange={setCode}
-                  placeholder="Вставьте код"
+                  placeholder="Вставьте код или ссылку"
                 />
                 <p className="hint">
-                  Для входа нужен одноразовый код приглашения.
+                  Можно вставить код или полную ссылку-приглашение.
                 </p>
               </div>
             </>
           )}
-          {title === invite &&
-            (result ? (
-              <>
-                <label>
-                  Одноразовый код
-                  <input
-                    readOnly
-                    value={result.code}
-                    onFocus={(e) => e.target.select()}
-                  />
-                </label>
-                <p className="hint">
-                  Действует до{' '}
-                  {new Date(result.expires_at).toLocaleString('ru')}
-                </p>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(result.code)
-                      setNotice('Код скопирован.')
-                    } catch {
-                      setError('Выделите и скопируйте код вручную.')
-                    }
-                  }}
-                >
-                  Скопировать код
-                </button>
-                <InviteLink code={result.code} />
-              </>
-            ) : (
-              <p>Создайте одноразовое приглашение на сервер «{space?.name}».</p>
-            ))}
           {title === create && (
             <ChannelFields
               mode="create"
@@ -483,7 +445,7 @@ export function Dialogs({
           )}
           {!channelForm && error && <p role="alert">{error}</p>}
 
-          {title !== add && buttons[title] && !result && !notice && (
+          {title !== add && buttons[title] && !notice && (
             <button type="submit" disabled={busy}>
               {busy ? 'Подождите…' : buttons[title]}
             </button>

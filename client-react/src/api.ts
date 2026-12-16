@@ -5,6 +5,7 @@ export type Space = {
   id: string
   name: string
   role: 'owner' | 'member'
+  temporary?: boolean
   manage_channels?: boolean
   manage_roles?: boolean
   manage_invites?: boolean
@@ -51,6 +52,9 @@ const errors: Record<string, string> = {
   invalid_session: 'Сессия истекла. Войдите снова.',
   invalid_name: 'Введите название длиной до 80 символов.',
   invalid_logo: 'Не удалось обработать логотип.',
+  invalid_invite: 'Проверьте параметры приглашения.',
+  invalid_invite_roles:
+    'Выбранная роль больше недоступна. Обновите список ролей.',
   invite_not_found: 'Код неверный, уже использован или истёк.',
   already_member: 'Вы уже на этом сервере.',
   invalid_description: 'Описание должно содержать до 1024 символов.',

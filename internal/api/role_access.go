@@ -113,6 +113,9 @@ func (s *Server) assignRole(w http.ResponseWriter, r *http.Request, id string) {
 			return
 		}
 	}
+	if err == nil && len(input.IDs) > 0 {
+		_, err = tx.Exec(ctx, "UPDATE space_members SET temporary_until=NULL WHERE space_id=$1 AND user_id=$2 AND temporary_until IS NOT NULL", id, target)
+	}
 	if err == nil {
 		err = tx.Commit(ctx)
 	}

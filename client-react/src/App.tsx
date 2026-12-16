@@ -16,6 +16,11 @@ import {
   Layers01Icon,
   LockKeyIcon,
 } from '@hugeicons/core-free-icons'
+import {
+  InviteDialog,
+  inviteFromHash,
+  useTemporaryPresence,
+} from './InviteLink'
 import { ServerSettings, serverSettings } from './ServerSettings'
 import { Header, Search, ServerMenu, useGlass } from './glass'
 import { useQueryClient } from '@tanstack/react-query'
@@ -83,9 +88,17 @@ export function App({
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
-    const inviteCode = new URLSearchParams(location.hash.slice(1)).get('invite')
+    const inviteCode = inviteFromHash(location.hash)
     return inviteCode ? { title: add, inviteCode } : undefined
   })
+  useEffect(() => {
+    function openInvitation() {
+      const inviteCode = inviteFromHash(location.hash)
+      if (inviteCode) setDialog({ title: add, inviteCode })
+    }
+    window.addEventListener('hashchange', openInvitation)
+    return () => window.removeEventListener('hashchange', openInvitation)
+  }, [])
   useEffect(() => {
     if (dialog?.inviteCode)
       history.replaceState(
@@ -97,6 +110,7 @@ export function App({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const searchButton = useRef<HTMLDivElement>(null)
   const spaces = useList<Space>(user, 'spaces')
+  useTemporaryPresence(!!spaces.data?.some((s) => s.temporary), user.id)
   const space = spaces.data?.find((s) => s.id === selected) ?? spaces.data?.[0]
   const access = accessFor(space)
   const settings = access.roles || access.invites
@@ -460,8 +474,19 @@ export function App({
           }}
         />
       )}
-      {dialog && dialog.title !== serverSettings && (
+      {dialog?.title === invite && space && access.invites && (
+        <InviteDialog
+          quick
+          key={space.id}
+          space={space}
+          glass={glass}
+          close={() => setDialog(undefined)}
+          endSession={endSession}
+        />
+      )}
+      {dialog && dialog.title !== serverSettings && dialog.title !== invite && (
         <Dialogs
+          key={dialog.inviteCode}
           glass={glass}
           dialog={dialog}
           user={user}

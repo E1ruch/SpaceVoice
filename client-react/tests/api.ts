@@ -76,6 +76,7 @@ export async function mockApi(
       spaces.push({ id: 'c', name: 'Вторая группа', role: 'member' })
       return send({ space_id: 'c' })
     }
+    if (path.endsWith('/roles')) return send([])
     if (path.endsWith('/invites'))
       return send({ code: 'ABC', expires_at: '2027-01-01T10:00:00Z' }, 201)
     if (path.endsWith('/channels')) {

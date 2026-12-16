@@ -25,7 +25,7 @@ func Up(ctx context.Context, pool *pgxpool.Pool) error {
 
 // MinimumVersion is a compatibility floor. Additive migrations may run
 // before older replicas have drained during a rolling deployment.
-const MinimumVersion = 8
+const MinimumVersion = 10
 
 func Compatible(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
 	var ok bool

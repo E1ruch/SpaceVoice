@@ -7,7 +7,6 @@ import (
 	"image/png"
 	"net/http"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +22,7 @@ type space struct {
 	ManageChannels bool   `json:"manage_channels"`
 	ManageRoles    bool   `json:"manage_roles"`
 	ManageInvites  bool   `json:"manage_invites"`
+	Temporary      bool   `json:"temporary,omitempty"`
 }
 
 type channel struct {
@@ -111,7 +111,7 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT s.id, s.name, m.role, s.logo, s.description,m.manage_channels,m.manage_roles,m.manage_invites FROM member_access m JOIN spaces s ON s.id=m.space_id
+		SELECT s.id, s.name, m.role, s.logo, s.description,m.manage_channels,m.manage_roles,m.manage_invites,sm.temporary_until IS NOT NULL FROM member_access m JOIN space_members sm USING(space_id,user_id) JOIN spaces s ON s.id=m.space_id
 		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
 		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
 	if err != nil {
@@ -301,91 +301,6 @@ func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current s
 		return
 	}
 	reply(w, http.StatusCreated, result)
-}
-
-func (s *Server) createInvite(w http.ResponseWriter, r *http.Request, current session) {
-	id, ok := pathID(w, r)
-	if !ok || !s.requireSpace(w, r, id, current.User.ID, manageInvites) {
-		return
-	}
-	token, sum, err := newToken()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "internal_error")
-		return
-	}
-	var inviteID string
-	var expires time.Time
-	err = s.db.QueryRow(r.Context(), `
-		INSERT INTO invites (token_hash, space_id, created_by) VALUES ($1, $2, $3)
-		RETURNING id,expires_at`, sum, id, current.User.ID).Scan(&inviteID, &expires)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusCreated, map[string]any{"id": inviteID, "code": token, "expires_at": expires.UTC()})
-}
-
-func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request, current session) {
-	var input struct {
-		Code string `json:"code"`
-	}
-	if !readJSON(w, r, &input) {
-		return
-	}
-	sum := tokenHash(input.Code)
-	if sum == nil {
-		fail(w, http.StatusNotFound, "invite_not_found")
-		return
-	}
-	ctx := r.Context()
-	tx, err := begin(ctx, s.db)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	defer rollback(tx)
-	// Lock the space before the invite, in the same order as server deletion.
-	// Any membership failure rolls back the claim on this single-use code.
-	var id string
-	err = tx.QueryRow(ctx, `
-		SELECT s.id FROM spaces s JOIN invites i ON i.space_id=s.id
-		WHERE i.token_hash=$1 AND i.used_at IS NULL AND i.revoked_at IS NULL
-		AND i.expires_at>now() FOR SHARE OF s`, sum).Scan(&id)
-	if err == nil {
-		err = tx.QueryRow(ctx, `
-		UPDATE invites SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL
-		AND revoked_at IS NULL AND expires_at>now() RETURNING space_id`, sum).Scan(&id)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		fail(w, http.StatusNotFound, "invite_not_found")
-		return
-	}
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	var banned bool
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM space_bans WHERE space_id=$1 AND user_id=$2)", id, current.User.ID).Scan(&banned); err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	if banned {
-		fail(w, http.StatusForbidden, "space_banned")
-		return
-	}
-	tag, err := tx.Exec(ctx, "INSERT INTO space_members (space_id,user_id,role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING", id, current.User.ID)
-	if err == nil && tag.RowsAffected() == 0 {
-		fail(w, http.StatusConflict, "already_member")
-		return
-	}
-	if err == nil {
-		err = tx.Commit(ctx)
-	}
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusOK, map[string]string{"space_id": id})
 }
 
 type channelPermissions struct {

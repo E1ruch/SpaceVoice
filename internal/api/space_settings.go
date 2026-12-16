@@ -37,6 +37,7 @@ func (s *Server) registerSpaceSettings(mux *http.ServeMux) {
 	register("PATCH /v1/spaces/{id}/members/{target}", ownerOnly, s.assignRole)
 	register("DELETE /v1/spaces/{id}/members/{target}", ownerOnly, s.removeMember)
 	register("GET /v1/spaces/{id}/invites", manageInvites, s.listInvites)
+	mux.HandleFunc("POST /v1/spaces/{id}/invites/{target}/copy", s.request(s.authenticated(s.copyInvite)))
 	register("DELETE /v1/spaces/{id}/invites/{target}", manageInvites, s.revokeInvite)
 	register("GET /v1/spaces/{id}/bans", ownerOnly, s.listBans)
 	register("POST /v1/spaces/{id}/bans/{target}", ownerOnly, s.removeMember)
@@ -94,8 +95,13 @@ type spaceRole struct {
 }
 
 type activeInvite struct {
-	ID        string    `json:"id"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID        string     `json:"id"`
+	ExpiresAt *time.Time `json:"expires_at"`
+	Minutes   int        `json:"expires_minutes"`
+	MaxUses   int        `json:"max_uses"`
+	Uses      int        `json:"uses"`
+	RoleIDs   []string   `json:"role_ids"`
+	Temporary bool       `json:"temporary"`
 }
 
 type bannedMember struct {
@@ -122,7 +128,7 @@ func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, id string) {
 }
 
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[activeInvite](s, w, r, id, `SELECT id,expires_at FROM invites WHERE space_id=$1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now() ORDER BY expires_at DESC`)
+	settingsList[activeInvite](s, w, r, id, `SELECT id,expires_at,expires_minutes,max_uses,uses,role_ids::text[],temporary FROM invites WHERE space_id=$1 AND used_at IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) ORDER BY expires_at DESC,id`)
 }
 
 func (s *Server) listBans(w http.ResponseWriter, r *http.Request, id string) {

@@ -31,7 +31,12 @@ import {
 } from './api'
 import { LogoField, useLogoField } from './LogoField'
 import { DialogInput } from './DialogInput'
-import { InviteLink } from './InviteLink'
+import {
+  InviteCopyActions,
+  InviteDialog,
+  inviteSummary,
+  type Invite,
+} from './InviteLink'
 import { Avatar } from './Chat'
 import './server-settings.css'
 
@@ -45,7 +50,6 @@ const pages = [
   ['Удалить сервер', Delete02Icon],
 ] as const
 type Page = (typeof pages)[number][0]
-type Invite = { id: string; expires_at: string }
 type Ban = Pick<User, 'id' | 'display_name'>
 type Action = { label: string; description: string; run: () => Promise<void> }
 
@@ -127,7 +131,7 @@ export function ServerSettings({
   const [filter, setFilter] = useState('')
   const [roleSearch, setRoleSearch] = useState('')
   const [editRole, setEditing] = useState<Role>()
-  const [newInvite, setNewInvite] = useState<Invite & { code: string }>()
+  const [inviteEditor, setInviteEditor] = useState<Invite | null>()
   const path = 'spaces/' + space.id
   const members = useList<Member>(user, path + '/members')
   const roles = useSettingsList<Role>(
@@ -433,79 +437,56 @@ export function ServerSettings({
   function invitations() {
     return (
       <div className="settingsStack">
-        <h3>Приглашения</h3>
-        <button
-          className="settingsSecondary"
-          disabled={busy}
-          onClick={() =>
-            run(async () => {
-              const next = await api<Invite & { code: string }>(
-                path + '/invites',
-                {},
-              )
-              setNewInvite(next)
-              await invites.refetch()
-            })
-          }
-        >
-          Создать одноразовый код
-        </button>
-        {newInvite && invites.data?.some((i) => i.id === newInvite.id) && (
-          <div>
-            <div className="settingsRow">
-              <input
-                className="settingsText"
-                aria-label="Код приглашения"
-                readOnly
-                value={newInvite.code}
-                onFocus={(e) => e.target.select()}
-              />
-              <button
-                className="settingsLink"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(newInvite.code)
-                    setNotice('Код скопирован.')
-                  } catch {
-                    setError('Выделите и скопируйте код вручную.')
-                  }
-                }}
-              >
-                Копировать
-              </button>
-            </div>
-            <InviteLink key={newInvite.id} code={newInvite.code} />
-            <p>
-              Скопируйте ссылку или код до закрытия настроек. Они действуют один
-              раз.
-            </p>
-          </div>
+        <div className="settingsRow">
+          <h3>Приглашения</h3>
+          <button
+            className="settingsPrimary"
+            disabled={busy}
+            onClick={() => setInviteEditor(null)}
+          >
+            Создать ссылку
+          </button>
+        </div>
+        {inviteEditor !== undefined && (
+          <InviteDialog
+            space={space}
+            glass={glass}
+            initial={inviteEditor}
+            close={() => setInviteEditor(undefined)}
+            endSession={endSession}
+            onCreated={() => void invites.refetch()}
+          />
         )}
         <div className="settingsList">
           {invites.data?.map((i) => (
-            <div className="settingsRow" key={i.id}>
+            <div className="settingsRow inviteRow" key={i.id}>
               <div>
-                <b>
-                  {newInvite?.id === i.id
-                    ? 'Новый код'
-                    : 'Код №' + i.id.slice(0, 6)}
-                </b>
-                <p>
-                  До{' '}
-                  {new Date(i.expires_at).toLocaleString('ru', {
-                    dateStyle: 'short',
-                    timeStyle: 'short',
-                  })}
-                </p>
+                <b>Ссылка №{i.id.slice(0, 6)}</b>
+                <p>{inviteSummary(i)}</p>
               </div>
+              {(access.owner || !i.role_ids?.length) && (
+                <>
+                  <InviteCopyActions
+                    path={path + '/invites/' + i.id}
+                    disabled={busy}
+                    endSession={endSession}
+                  />
+                  <button
+                    className="settingsLink"
+                    disabled={busy}
+                    onClick={() => setInviteEditor(i)}
+                  >
+                    Изменить
+                  </button>
+                </>
+              )}
               <button
                 className="danger"
                 disabled={busy}
                 onClick={() =>
                   setAction({
                     label: 'Отозвать',
-                    description:
-                      'По этому коду больше нельзя будет войти на сервер.',
+                    description: 'Ссылка и код перестанут действовать.',
                     run: async () => {
                       await api(path + '/invites/' + i.id, undefined, 'DELETE')
                       await invites.refetch()

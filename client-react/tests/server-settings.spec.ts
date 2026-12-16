@@ -5,6 +5,11 @@ for (const width of [1100, 320]) {
     await page.setViewportSize({ width, height: 740 })
     if (width === 320) await page.emulateMedia({ reducedMotion: 'reduce' })
     await mockApi(page)
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: (v: string) => sessionStorage.setItem('copy', v) },
+      }),
+    )
     let deleted = false
     let server = {
       id: 'a',
@@ -59,7 +64,8 @@ for (const width of [1100, 320]) {
         if (method === 'GET') return send(invites)
         invites.push({ id: 'i', expires_at: '2027-01-01T10:00:00Z' })
         return send({ ...invites[0], code: 'abcdef' })
-      } else if (path === '/a/invites/i') invites.pop()
+      } else if (path === '/a/invites/i/copy') return send({ code: 'abcdef' })
+      else if (path === '/a/invites/i') invites.pop()
       else return route.fallback()
       return route.fulfill({ status: 204 })
     })
@@ -111,8 +117,19 @@ for (const width of [1100, 320]) {
       d.getByText('Нет заблокированных пользователей.'),
     ).toBeVisible()
     await tab('Приглашения').click()
-    await button('Создать одноразовый код').click()
-    await expect(d.getByLabel('Код приглашения')).toHaveValue('abcdef')
+    await button('Создать ссылку').click()
+    await page.locator('.inviteDialog').getByText('Создать ссылку').click()
+    await expect(page.getByLabel('Код приглашения')).toHaveValue('abcdef')
+    await page.locator('.inviteDialog').getByLabel('Закрыть').click()
+    await d.screenshot({ path: info.outputPath('copy.png') })
+    await button('Копировать ссылку').click()
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem('copy')))
+      .toMatch(/\/#i=abcdef$/)
+    await button('Копировать код').click()
+    await expect
+      .poll(() => page.evaluate(() => sessionStorage.getItem('copy')))
+      .toBe('abcdef')
     await button('Отозвать').click()
     await button('Отозвать').click()
     await expect(d.getByText('Нет активных приглашений.')).toBeVisible()
