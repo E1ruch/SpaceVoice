@@ -5,6 +5,7 @@ import {
   useEffect,
   useCallback,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react'
@@ -44,6 +45,7 @@ import {
   type Member,
   type Channel,
 } from './api'
+import { useVoicePreferences } from './voicePreferences'
 import { Avatar, Chat } from './Chat'
 import { createDrafts } from './drafts'
 import {
@@ -56,6 +58,9 @@ import {
   type Dialog,
 } from './Dialogs'
 
+const Profile = lazy(() =>
+  import('./Profile').then(({ Profile }) => ({ default: Profile })),
+)
 const VoiceRoom = lazy(() =>
   import('./VoiceRoom').then(({ VoiceRoom }) => ({ default: VoiceRoom })),
 )
@@ -84,9 +89,11 @@ function action(
 }
 export function App({
   user,
+  profileSaved,
   endSession,
 }: {
   user: User
+  profileSaved: (user: User) => void
   endSession: () => void
 }) {
   const { glass, toggle, reason } = useGlass()
@@ -103,6 +110,7 @@ export function App({
   const [members, setMembers] = useState(false)
   const [voiceDock, setVoiceDock] = useState<HTMLDivElement | null>(null)
   const [voiceRoster, setVoiceRoster] = useState<HTMLDivElement | null>(null)
+  const preferences = useVoicePreferences(user.id)
   const [voiceSpace, setVoiceSpace] = useState<string>()
   const [voiceChannel, setVoiceChannel] = useState<Channel>()
   const [search, setSearch] = useState(false)
@@ -157,6 +165,12 @@ export function App({
     user,
     space ? 'spaces/' + space.id + '/members' : '',
   )
+  const profiles = useMemo(() => {
+    const map = new Map<string, Pick<User, 'display_name' | 'avatar'>>()
+    for (const member of people.data ?? []) map.set(member.id, member)
+    map.set(user.id, user)
+    return map
+  }, [people.data, user])
   const text = channels.data?.filter((c) => c.kind === 'text') ?? []
   const channel =
     text.find((c) => c.id === channelsBySpace[space?.id ?? '']) ?? text[0]
@@ -273,7 +287,10 @@ export function App({
                   (voiceChannel?.id === c.id ? (
                     <div ref={setVoiceRoster} />
                   ) : (
-                    <VoiceRoster people={previews?.[c.id]} />
+                    <VoiceRoster
+                      people={previews?.[c.id]}
+                      profiles={profiles}
+                    />
                   ))}
               </Fragment>
             ))}
@@ -324,7 +341,7 @@ export function App({
           title={user.display_name}
           onClick={() => open('Профиль')}
         >
-          <Avatar name={user.display_name} />
+          <Avatar name={user.display_name} avatar={user.avatar} />
         </button>
       </header>
       {failure(spaces.error, () => spaces.refetch())}
@@ -481,12 +498,17 @@ export function App({
                     spaces.data?.find((s) => s.id === voiceChannel.space_id)
                       ?.name
                   }
+                  preferences={preferences.values}
                   onVoiceSpace={setVoiceSpace}
                   dock={voiceDock}
                   roster={voiceRoster}
                   preview={previews?.[voiceChannel.id]}
                   glass={glass}
+                  profiles={profiles}
                   profile={() => open('Профиль')}
+                  voiceSettings={() =>
+                    setDialog({ title: 'Профиль', voiceSettings: true })
+                  }
                   close={() => setVoiceChannel(undefined)}
                 />
               </Suspense>
@@ -526,7 +548,7 @@ export function App({
               {failure(people.error, () => people.refetch())}
               {people.data?.map((m) => (
                 <div className="person" key={m.id}>
-                  <Avatar name={m.display_name} />
+                  <Avatar name={m.display_name} avatar={m.avatar} />
                   <div>
                     <span style={{ color: m.color }}>{m.display_name}</span>
                     {m.role === 'owner' && <div className="hint">Владелец</div>}
@@ -567,51 +589,68 @@ export function App({
           endSession={endSession}
         />
       )}
-      {dialog && dialog.title !== serverSettings && dialog.title !== invite && (
-        <Dialogs
-          key={dialog.inviteCode}
-          glass={glass}
-          dialog={dialog}
-          user={user}
-          space={space}
-          members={people.data ?? []}
-          close={() => setDialog(undefined)}
-          endSession={endSession}
-          selectSpace={(id) => {
-            selectSpace(id)
-            void spaces.refetch()
-          }}
-          removeChannel={(c) => {
-            const key = [user.id, 'spaces/' + c.space_id + '/channels']
-            void client.cancelQueries({ queryKey: key })
-            client.setQueryData<Channel[]>(key, (old = []) =>
-              old.filter((item) => item.id !== c.id),
-            )
-            drafts.remove(c.id)
-            if (channel?.id === c.id) setQuery('')
-            void channels.refetch()
-          }}
-          saveChannel={(c, created) => {
-            const key = [user.id, 'spaces/' + c.space_id + '/channels']
-            void client.cancelQueries({ queryKey: key })
-            client.setQueryData<Channel[]>(key, (old = []) =>
-              old.some((item) => item.id === c.id)
-                ? old.map((item) => (item.id === c.id ? c : item))
-                : [...old, c],
-            )
-            if (created) {
-              setCollapsed({
-                ...collapsed,
-                [c.space_id +
-                (c.kind === 'text' ? 'Текстовые каналы' : 'Голосовые каналы')]:
-                  false,
-              })
-              if (c.kind === 'text') select(c)
-            }
-            void channels.refetch()
-          }}
-        />
+      {dialog?.title === 'Профиль' && (
+        <Suspense fallback={null}>
+          <Profile
+            user={user}
+            initialVoice={dialog.voiceSettings}
+            profileSaved={profileSaved}
+            preferences={preferences}
+            glass={glass}
+            close={() => setDialog(undefined)}
+            endSession={endSession}
+          />
+        </Suspense>
       )}
+      {dialog &&
+        dialog.title !== 'Профиль' &&
+        dialog.title !== serverSettings &&
+        dialog.title !== invite && (
+          <Dialogs
+            key={dialog.inviteCode}
+            glass={glass}
+            dialog={dialog}
+            user={user}
+            space={space}
+            members={people.data ?? []}
+            close={() => setDialog(undefined)}
+            endSession={endSession}
+            selectSpace={(id) => {
+              selectSpace(id)
+              void spaces.refetch()
+            }}
+            removeChannel={(c) => {
+              const key = [user.id, 'spaces/' + c.space_id + '/channels']
+              void client.cancelQueries({ queryKey: key })
+              client.setQueryData<Channel[]>(key, (old = []) =>
+                old.filter((item) => item.id !== c.id),
+              )
+              drafts.remove(c.id)
+              if (channel?.id === c.id) setQuery('')
+              void channels.refetch()
+            }}
+            saveChannel={(c, created) => {
+              const key = [user.id, 'spaces/' + c.space_id + '/channels']
+              void client.cancelQueries({ queryKey: key })
+              client.setQueryData<Channel[]>(key, (old = []) =>
+                old.some((item) => item.id === c.id)
+                  ? old.map((item) => (item.id === c.id ? c : item))
+                  : [...old, c],
+              )
+              if (created) {
+                setCollapsed({
+                  ...collapsed,
+                  [c.space_id +
+                  (c.kind === 'text'
+                    ? 'Текстовые каналы'
+                    : 'Голосовые каналы')]: false,
+                })
+                if (c.kind === 'text') select(c)
+              }
+              void channels.refetch()
+            }}
+          />
+        )}
     </div>
   )
 }

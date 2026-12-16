@@ -176,6 +176,35 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if len(people) != 2 || people[0]["email"] != nil || people[1]["email"] != nil {
 		t.Fatalf("unexpected member response: %+v", people)
 	}
+	// The profile belongs to the session user, and is shared across replicas.
+	me := first + "/v1/me"
+	for _, bad := range []map[string]any{
+		{"display_name": " "}, {"display_name": strings.Repeat("я", 41)},
+		{"avatar": testLogo(t, 12)}, {"id": member.User.ID, "display_name": "Другой"},
+	} {
+		callJSON(t, browser, me, http.MethodPatch, bad, browserHeaders, 400, nil)
+	}
+	var saved user
+	callJSON(t, browser, me, http.MethodPatch, map[string]any{"avatar": testLogo(t, 96), "display_name": "  Лиса  "}, browserHeaders, 200, &saved)
+	if saved.ID != account.ID || saved.DisplayName != "Лиса" || len(saved.Avatar) == 0 {
+		t.Fatal("profile update failed")
+	}
+	callJSON(t, browser, me, http.MethodPatch, map[string]string{"display_name": "Лис"}, browserHeaders, 200, nil)
+	var restored user
+	callJSON(t, browser, second+"/v1/me", http.MethodGet, nil, browserHeaders, 200, &restored)
+	if restored.DisplayName != "Лис" || !bytes.Equal(saved.Avatar, restored.Avatar) {
+		t.Fatal("name-only update lost avatar")
+	}
+	var roster []user
+	callJSON(t, native, spaceURL+"/members", http.MethodGet, nil, nativeHeaders, 200, &roster)
+	if !slices.ContainsFunc(roster, func(u user) bool { return u.ID == account.ID && u.Email == "" && bytes.Equal(u.Avatar, saved.Avatar) }) {
+		t.Fatal("avatar missing from members")
+	}
+	var cleared user
+	callJSON(t, browser, me, http.MethodPatch, map[string]string{"avatar": ""}, browserHeaders, 200, &cleared)
+	if len(cleared.Avatar) != 0 || cleared.DisplayName != "Лис" {
+		t.Fatal("failed to remove avatar")
+	}
 	// The caller belongs to the space, but not necessarily to the channel.
 	channelURL := spaceURL + "/channels"
 	hidden := map[string]any{"name": "Скрытый", "kind": "text", "private": true}

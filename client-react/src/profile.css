@@ -1,0 +1,424 @@
+dialog.profileDialog {
+  width: min(1020px, 94vw);
+  max-height: 92dvh;
+  padding: 0;
+  border-radius: 26px;
+  background: #19191d;
+  overflow: hidden;
+  box-shadow: 0 32px 100px #000b;
+}
+.profileDialog::backdrop {
+  background: #000a;
+  backdrop-filter: blur(7px);
+}
+.profileLayout {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  height: min(680px, 92dvh);
+  font-size: 14px;
+}
+.profileSide,
+.profileContent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.profileSide {
+  padding: 27px 16px 18px;
+  background: #111114;
+  border-right: 1px solid #ffffff0f;
+}
+.profileAccount,
+.profileSide button,
+.profileBar,
+.micCheck,
+.profileSwitches,
+.deviceHeading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.profileAccount {
+  margin: 0 7px 32px;
+}
+.profileAccount .avatar {
+  height: 44px;
+  width: 44px;
+  font-size: 15px;
+}
+.profileAccount > div,
+.profileDevice,
+.profileModes {
+  min-width: 0;
+}
+.profileAccount b,
+.profileAccount span:not(.avatar),
+.deviceSelect button > span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.profileAccount b {
+  font-size: 16px;
+}
+.profileAccount span:not(.avatar),
+.profileCategory,
+.profileHint,
+.profileModes span {
+  color: var(--sv-secondary);
+  font-size: 13px;
+}
+.profileCategory {
+  padding: 0 12px 10px;
+  font-weight: 550;
+}
+.profileSide button {
+  padding: 12px;
+  font-weight: 550;
+  border-radius: 14px;
+}
+.profileSide [aria-current] {
+  background: #ffffff10;
+}
+.profileSide [aria-current] svg,
+.profileModes label:has(:checked) svg {
+  color: #63afff;
+}
+.profileExit {
+  margin-top: auto;
+  color: var(--sv-danger);
+}
+.profileExit:hover {
+  background: #ff626218;
+}
+.profileBar {
+  flex: none;
+  padding: 14px 22px 14px 36px;
+  border-bottom: 1px solid #ffffff10;
+}
+.profileBar h2 {
+  font-weight: 650;
+  letter-spacing: -0.6px;
+  font-size: 23px;
+}
+.profileReset {
+  margin-left: auto;
+  color: var(--sv-secondary);
+  font-size: 13px;
+  padding: 8px;
+}
+.profileReset:hover {
+  color: white;
+}
+.profileScroll {
+  overflow: auto;
+  min-height: 0;
+}
+.profileBody {
+  padding: 24px 36px;
+}
+.profileDevices,
+.profileModes {
+  display: grid;
+  gap: 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.profileDevice .deviceSelect,
+.profileDevice select,
+.profileDevice input[type='range'] {
+  width: 100%;
+}
+.deviceHeading {
+  gap: 7px;
+}
+.deviceSelect button {
+  text-align: left;
+}
+.profileDevice select {
+  display: block;
+  background: #ffffff0c;
+  border: 1px solid var(--sv-edge);
+  height: 46px;
+  border-radius: 15px;
+  margin-top: 9px;
+  padding: 0 14px;
+}
+.deviceLevel {
+  position: relative;
+  margin-top: 18px;
+  font-size: 13px;
+}
+.deviceLevel input[type='range'] {
+  display: block;
+  margin-top: 14px;
+}
+.levelValue {
+  position: absolute;
+  right: 3px;
+  color: #a7cbff;
+  font-variant-numeric: tabular-nums;
+}
+.micCheck {
+  margin-top: 18px;
+  gap: 20px;
+}
+.micCheck button {
+  white-space: nowrap;
+}
+.micTestButton {
+  background: #1677ed;
+  color: white;
+  padding: 11px 20px;
+  border-radius: 22px;
+}
+.micMeter {
+  flex: 1;
+  background: #414149;
+  height: 25px;
+  mask-image: repeating-linear-gradient(
+    to right,
+    black 0 4px,
+    transparent 4px 8px
+  );
+}
+.micMeter > div {
+  height: 100%;
+  width: 0;
+  background: #70deb0;
+  transition: width 80ms linear;
+}
+.profileBody .profileHint {
+  margin: 12px 0 0;
+}
+.profileModes {
+  margin-top: 22px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  position: relative;
+}
+.profileModes legend {
+  padding-top: 18px;
+  margin-bottom: 15px;
+  width: 100%;
+  border-top: 1px solid #ffffff14;
+  font-size: 17px;
+  font-weight: 620;
+}
+.profileModes label {
+  position: relative;
+  padding: 16px;
+  border-radius: 17px;
+  background: #ffffff05;
+  border: 1px solid #ffffff17;
+  cursor: pointer;
+  transition:
+    background-color 0.2s,
+    border-color 0.2s;
+}
+.profileModes label:hover {
+  background: #ffffff0b;
+}
+.profileModes label:has(:checked) {
+  background: #2586ff12;
+  border-color: #479fffaa;
+}
+.profileModes input {
+  position: absolute;
+  top: 17px;
+  right: 16px;
+  width: 16px;
+  height: 16px;
+}
+.profileModes b {
+  display: block;
+  font-weight: 600;
+  margin: 11px 0 4px;
+}
+.profileModes span {
+  display: block;
+}
+.profileSwitches {
+  margin: 18px 0;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.profileSwitches input {
+  margin-right: 8px;
+}
+.profileModes + .profileHint {
+  margin-top: 22px;
+}
+@media (max-width: 970px) {
+  .profileLayout {
+    grid-template-columns: 202px minmax(0, 1fr);
+  }
+  .profileBody {
+    padding: 20px;
+  }
+  .profileModes {
+    grid-template-columns: 1fr;
+  }
+  .profileDevices {
+    grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  }
+}
+
+.profileBar h2 {
+  margin-right: auto;
+}
+.profileSide button:not([aria-current]):hover {
+  background-color: #ffffff09;
+}
+.profileEditor {
+  padding: 26px 36px;
+}
+.profilePreview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px 20px 24px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #ffffff12;
+  border-radius: 21px;
+  background: radial-gradient(
+    ellipse at 50% 140%,
+    #285ea5 0%,
+    #142848 55%,
+    #10121a 95%
+  );
+}
+.profilePreview::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background:
+    radial-gradient(1.3px 1.3px at 10% 27%, #fff, transparent),
+    radial-gradient(1px 1px at 70% 66%, #b5dfff, transparent),
+    radial-gradient(1.5px 1.5px at 38% 8%, #cee3ff, transparent),
+    radial-gradient(1px 1px at 26% 74%, #c9e2ff, transparent);
+  background-size:
+    143px 98px,
+    131px 91px,
+    197px 132px,
+    93px 106px;
+  opacity: 0.75;
+}
+.profilePreview::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: -25%;
+  top: 55%;
+  width: 150%;
+  height: 180%;
+  border-radius: 50%;
+  border-top: 1px solid #81baff;
+  background: linear-gradient(#17335a, #101521 29%);
+  box-shadow:
+    0 -4px 16px #529cff55,
+    0 -12px 54px #388eff36,
+    inset 0 2px 6px #9accff46;
+}
+.profilePreview button {
+  position: relative;
+  border-radius: 50%;
+}
+.profilePreview .avatar {
+  width: 96px;
+  height: 96px;
+  font-size: 30px;
+  box-shadow:
+    0 0 0 4px #0f1729,
+    0 10px 24px #0006;
+}
+.profileCamera {
+  position: absolute;
+  bottom: -2px;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: #f3f6ff;
+  color: #14171c;
+  border-radius: 50%;
+  border: 3px solid #111b2d;
+}
+.profilePreview button:hover .profileCamera {
+  background: #bbdaff;
+}
+.profilePreview b {
+  font-size: 21px;
+  letter-spacing: -0.4px;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.profilePhoto,
+.profileActions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.profilePhoto {
+  margin: 24px 0;
+  padding-bottom: 22px;
+  border-bottom: 1px solid #ffffff14;
+}
+.profilePhoto > div {
+  margin-right: auto;
+}
+.profileEditor p {
+  color: var(--sv-secondary);
+  font-size: 13px;
+  margin: 5px 0 0;
+}
+.profileEditor [role='alert'],
+.profileLength[data-invalid='true'] {
+  color: var(--sv-danger);
+}
+.profilePhoto button {
+  height: 38px;
+  border-radius: 24px;
+  padding: 0 16px;
+  background: #ffffff0e;
+  font-weight: 550;
+  border: 1px solid #ffffff14;
+}
+.profilePhoto .photoRemove {
+  width: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--sv-danger);
+}
+.profilePhoto button:hover {
+  background: #ffffff1a;
+}
+.profileName {
+  position: relative;
+}
+.profileLength {
+  position: absolute;
+  right: 5px;
+  top: 0;
+  font-size: 13px;
+  color: var(--sv-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.profileActions {
+  justify-content: flex-end;
+  margin-top: 24px;
+}
+.profileActions [role='status'] {
+  color: #70deb0;
+  margin-right: auto;
+  font-size: 13px;
+}

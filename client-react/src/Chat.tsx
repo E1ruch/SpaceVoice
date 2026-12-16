@@ -19,7 +19,11 @@ import {
 import { HugeiconsIcon } from '@hugeicons/react'
 import { ArrowUp02Icon } from '@hugeicons/core-free-icons'
 
-export function Avatar({ name }: { name: string }) {
+export function Avatar({ name, avatar }: { name: string; avatar?: string }) {
+  if (avatar)
+    return (
+      <img className="avatar" alt="" src={'data:image/png;base64,' + avatar} />
+    )
   const initials = name
     .trim()
     .split(/\s+/)
@@ -69,7 +73,10 @@ const MessageRow = memo(function MessageRow({
         </div>
       )}
       <div className="message">
-        <Avatar name={author} />
+        <Avatar
+          name={author}
+          avatar={message.author_id === user.id ? user.avatar : member?.avatar}
+        />
         <div>
           <b style={{ color: member?.color }}>{author}</b>
           <time dateTime={message.created_at}>{timeFormat.format(date)}</time>

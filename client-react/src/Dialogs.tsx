@@ -32,6 +32,7 @@ export const channelSettings = 'Настройки канала'
 export const grant = 'Выдать доступ'
 export type Dialog = {
   title: string
+  voiceSettings?: boolean
   inviteCode?: string
   target?: Channel
   kind?: Channel['kind']
@@ -130,7 +131,6 @@ export function Dialogs({
     title === create || title === channelSettings || title === grant
   const buttons: Record<string, string> = {
     [add]: join ? 'Присоединиться' : 'Создать сервер',
-    Профиль: 'Выйти',
   }
   async function channelAction(channel: Channel, action: 'copy' | 'delete') {
     const path = 'channels/' + channel.id
@@ -178,10 +178,6 @@ export function Dialogs({
   async function submit(data: FormData) {
     const value = (key: string) => String(data.get(key) ?? '').trim()
     switch (title) {
-      case 'Профиль':
-        await api('auth/logout', {})
-        endSession()
-        return
       case create: {
         const name = value('name')
         const privateChannel = data.has('private')
@@ -365,12 +361,6 @@ export function Dialogs({
         }}
       >
         <fieldset disabled={busy}>
-          {title === 'Профиль' && (
-            <>
-              <p>{user.display_name}</p>
-              <p className="hint">{user.email}</p>
-            </>
-          )}
           {title === add && (
             <>
               <div className="serverPane" hidden={join}>

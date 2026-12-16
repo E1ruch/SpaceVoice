@@ -1,0 +1,457 @@
+import { useEffect, useRef, useState } from 'react'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  AudioWaveformIcon,
+  Cancel01Icon,
+  HeadphonesIcon,
+  Logout01Icon,
+  Mic01Icon,
+  MusicNote01Icon,
+  Settings02Icon,
+  UserCircleIcon,
+} from '@hugeicons/core-free-icons'
+import { GlassButton } from '@/components/liquid-glass'
+import { GlassSelect } from '@/components/liquid-glass/glass-select'
+import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
+import { Switch } from '@/components/liquid-glass/controls/Switch'
+import { api, ApiError, explain, type User } from './api'
+import { ProfileEditor } from './ProfileEditor'
+import { Avatar } from './Chat'
+import {
+  capture,
+  defaults,
+  type VoicePreferences,
+  type useVoicePreferences,
+} from './voicePreferences'
+import './profile.css'
+
+const modes = [
+  [
+    'isolation',
+    'Изоляция голоса',
+    'Убирает фоновый шум и эхо, выравнивает громкость.',
+    AudioWaveformIcon,
+  ],
+  [
+    'studio',
+    'Студия',
+    'Передаёт звук без шумоподавления и автокоррекции.',
+    MusicNote01Icon,
+  ],
+  [
+    'custom',
+    'Свой режим',
+    'Выберите, как обрабатывать звук микрофона.',
+    Settings02Icon,
+  ],
+] as const
+const switches = [
+  ['noiseSuppression', 'Шумоподавление'],
+  ['echoCancellation', 'Подавление эха'],
+  ['autoGainControl', 'Автоусиление'],
+] as const
+
+function icon(shape: typeof Mic01Icon, size = 19) {
+  return (
+    <HugeiconsIcon icon={shape} size={size} strokeWidth={1.8} aria-hidden />
+  )
+}
+
+function MicCheck({
+  values,
+  glass,
+  refresh,
+}: {
+  values: VoicePreferences
+  glass: boolean
+  refresh: () => void
+}) {
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState('')
+  const meter = useRef<HTMLDivElement>(null)
+  const volume = useRef(values.micVolume)
+  useEffect(() => {
+    volume.current = values.micVolume
+  }, [values.micVolume])
+  useEffect(() => {
+    if (!running) return
+    let disposed = false
+    let stream: MediaStream | undefined
+    let context: AudioContext | undefined
+    let frame = 0
+    function fail() {
+      if (disposed) return
+      setError(
+        'Не удалось подключить микрофон. Проверьте устройство и разрешение браузера.',
+      )
+      setRunning(false)
+    }
+    async function start() {
+      context = new AudioContext()
+      await context.resume()
+      if (disposed) return
+      const input = await navigator.mediaDevices.getUserMedia({
+        audio: capture(values),
+      })
+      if (disposed) {
+        input.getTracks().forEach((t) => t.stop())
+        return
+      }
+      stream = input
+      refresh()
+      input.getAudioTracks()[0].onended = fail
+      const analyser = context.createAnalyser()
+      analyser.fftSize = 4096
+      context.createMediaStreamSource(input).connect(analyser)
+      const samples = new Float32Array(analyser.fftSize)
+      let peak = 0
+      let last = performance.now()
+      function draw() {
+        analyser.getFloatTimeDomainData(samples)
+        let total = 0
+        for (const sample of samples) total += sample * sample
+        const level = (Math.sqrt(total / samples.length) * volume.current) / 100
+        const percent = Math.max(0, Math.min(100, 100 + 32 * Math.log10(level)))
+        // Fast attack and a slower release keep brief sounds visible.
+        const now = performance.now()
+        peak = Math.max(percent, peak - (now - last) * 0.12)
+        last = now
+        if (meter.current) meter.current.style.width = peak + '%'
+        frame = requestAnimationFrame(draw)
+      }
+      draw()
+    }
+    void start().catch(fail)
+    return () => {
+      disposed = true
+      cancelAnimationFrame(frame)
+      stream?.getTracks().forEach((t) => t.stop())
+      void context?.close()
+      if (meter.current) meter.current.style.width = '0%'
+    }
+  }, [
+    running,
+    values.input,
+    values.mode,
+    values.echoCancellation,
+    values.noiseSuppression,
+    values.autoGainControl,
+  ])
+  const toggle = () => {
+    setError('')
+    setRunning(!running)
+  }
+  const title = running ? 'Остановить проверку' : 'Проверить микрофон'
+  return (
+    <>
+      <div className="micCheck">
+        {glass ? (
+          <GlassButton
+            material="tinted"
+            onClick={toggle}
+            className="bg-[#1677ed] text-white"
+            size="md"
+          >
+            {title}
+          </GlassButton>
+        ) : (
+          <button className="micTestButton" onClick={toggle}>
+            {title}
+          </button>
+        )}
+        <div className="micMeter" aria-hidden>
+          <div ref={meter} />
+        </div>
+      </div>
+      <p className="profileHint">
+        {running
+          ? 'Говорите в микрофон, чтобы увидеть уровень сигнала.'
+          : 'Проверка не включает микрофон в комнате. Звук не записывается.'}
+      </p>
+      {error && <div role="alert">{error}</div>}
+    </>
+  )
+}
+
+type Props = {
+  user: User
+  initialVoice?: boolean
+  profileSaved: (user: User) => void
+  glass: boolean
+  preferences: ReturnType<typeof useVoicePreferences>
+  close: () => void
+  endSession: () => void
+}
+
+export function Profile({
+  user,
+  profileSaved,
+  initialVoice = false,
+  glass,
+  preferences,
+  close,
+  endSession,
+}: Props) {
+  const [voice, setVoice] = useState(initialVoice)
+  const [saving, setSaving] = useState(false)
+  const modal = useRef<HTMLDialogElement>(null)
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { values, change, temporary } = preferences
+  function refresh() {
+    void navigator.mediaDevices
+      ?.enumerateDevices?.()
+      .then(setDevices)
+      .catch(() => setError('Не удалось получить список устройств.'))
+  }
+  useEffect(() => {
+    modal.current?.showModal()
+    refresh()
+    const media = navigator.mediaDevices
+    media?.addEventListener('devicechange', refresh)
+    return () => media?.removeEventListener('devicechange', refresh)
+  }, [])
+  async function logout() {
+    setBusy(true)
+    try {
+      await api('auth/logout', {})
+      endSession()
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'invalid_session') endSession()
+      else {
+        setError(explain(e))
+        setBusy(false)
+      }
+    }
+  }
+  function device(input: boolean) {
+    const kind = input ? 'audioinput' : 'audiooutput'
+    const key = input ? 'input' : 'output'
+    const level = input ? 'micVolume' : 'playback'
+    const label = input ? 'Микрофон' : 'Динамик'
+    const levelLabel = input ? 'Громкость микрофона' : 'Громкость динамика'
+    const list = devices.filter((d) => d.kind === kind && d.deviceId)
+    const supported = input || 'setSinkId' in HTMLMediaElement.prototype
+    const options = [
+      {
+        value: 'default',
+        label:
+          list.find((d) => d.deviceId === 'default')?.label || 'По умолчанию',
+      },
+      ...list
+        .filter((d) => d.deviceId !== 'default')
+        .map((d, i) => ({
+          value: d.deviceId,
+          label: d.label || label + ' ' + (i + 1),
+        })),
+    ]
+    const value = options.some((o) => o.value === values[key])
+      ? values[key]
+      : 'default'
+    const set = (id: string | null) => {
+      if (id) change({ [key]: id })
+    }
+    const setLevel = (n: number) => change({ [level]: n })
+    return (
+      <div className="profileDevice">
+        {glass ? (
+          <GlassSelect
+            className="deviceSelect"
+            label={
+              <span className="deviceHeading">
+                {icon(input ? Mic01Icon : HeadphonesIcon, 17)}
+                {label}
+              </span>
+            }
+            value={value}
+            onValueChange={set}
+            options={options}
+            disabled={!supported || options.length === 1}
+          />
+        ) : (
+          <label>
+            {label}
+            <select
+              value={value}
+              disabled={!supported || options.length === 1}
+              onChange={(e) => set(e.target.value)}
+            >
+              {options.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="deviceLevel">
+          <span className="levelValue">{values[level]}%</span>
+          {glass ? (
+            <RangeSlider
+              size="sm"
+              label={levelLabel}
+              value={values[level]}
+              onChange={setLevel}
+              startIcon="none"
+              endIcon="none"
+              showValue={false}
+              theme="dark"
+            />
+          ) : (
+            <label>
+              {levelLabel}
+              <input
+                type="range"
+                min="0"
+                max="100"
+                value={values[level]}
+                onChange={(e) => setLevel(e.target.valueAsNumber)}
+              />
+            </label>
+          )}
+        </div>
+        {input && !list.length && (
+          <p className="profileHint">
+            Запустите проверку, чтобы разрешить доступ к микрофонам.
+          </p>
+        )}
+        {!supported && (
+          <p className="profileHint">Вывод звука выбирается в системе.</p>
+        )}
+      </div>
+    )
+  }
+  return (
+    <dialog
+      ref={modal}
+      aria-label="Профиль"
+      className="profileDialog"
+      onCancel={(e) => {
+        if (saving || busy) e.preventDefault()
+      }}
+      onClose={close}
+    >
+      <div className="profileLayout">
+        <div className="profileSide">
+          <div className="profileAccount">
+            <Avatar name={user.display_name} avatar={user.avatar} />
+            <div>
+              <b title={user.display_name}>{user.display_name}</b>
+              <span title={user.email}>{user.email}</span>
+            </div>
+          </div>
+          <div className="profileCategory">Настройки</div>
+          <button
+            aria-current={!voice ? 'page' : undefined}
+            onClick={() => setVoice(false)}
+          >
+            {icon(UserCircleIcon)}Мой профиль
+          </button>
+          <button
+            aria-current={voice ? 'page' : undefined}
+            onClick={() => setVoice(true)}
+          >
+            {icon(Mic01Icon)}Голос
+          </button>
+          <button
+            className="profileExit"
+            onClick={logout}
+            disabled={busy || saving}
+          >
+            {icon(Logout01Icon)}Выйти
+          </button>
+        </div>
+        <div className="profileContent">
+          <div className="profileBar">
+            <h2>{voice ? 'Голос' : 'Мой профиль'}</h2>
+            {voice && (
+              <button className="profileReset" onClick={() => change(defaults)}>
+                Сбросить настройки
+              </button>
+            )}
+            <button
+              className="tool"
+              aria-label="Закрыть"
+              disabled={saving || busy}
+              onClick={close}
+            >
+              {icon(Cancel01Icon, 22)}
+            </button>
+          </div>
+          {error && <div role="alert">{error}</div>}
+          <div className="profileScroll" hidden={voice}>
+            <ProfileEditor
+              user={user}
+              glass={glass}
+              saving={saving}
+              setSaving={setSaving}
+              profileSaved={profileSaved}
+              endSession={endSession}
+            />
+          </div>
+          {voice && (
+            <div className="profileScroll">
+              <div className="profileBody">
+                <div className="profileDevices">
+                  {device(true)}
+                  {device(false)}
+                </div>
+                <MicCheck values={values} glass={glass} refresh={refresh} />
+                <fieldset className="profileModes">
+                  <legend>Обработка голоса</legend>
+                  {modes.map(([id, title, description, shape]) => (
+                    <label key={id}>
+                      <input
+                        type="radio"
+                        name="mode"
+                        value={id}
+                        checked={values.mode === id}
+                        onChange={() => change({ mode: id })}
+                      />
+                      {icon(shape, 22)}
+                      <b>{title}</b>
+                      <span>{description}</span>
+                    </label>
+                  ))}
+                </fieldset>
+                {values.mode === 'custom' && (
+                  <div className="profileSwitches">
+                    {switches.map(([key, label]) =>
+                      glass ? (
+                        <Switch
+                          key={key}
+                          label={label}
+                          size="sm"
+                          theme="dark"
+                          checked={values[key]}
+                          onChange={(v) => change({ [key]: v })}
+                        />
+                      ) : (
+                        <label key={key}>
+                          <input
+                            type="checkbox"
+                            checked={values[key]}
+                            onChange={(e) =>
+                              change({ [key]: e.target.checked })
+                            }
+                          />
+                          {label}
+                        </label>
+                      ),
+                    )}
+                  </div>
+                )}
+                <p className="profileHint">
+                  {temporary
+                    ? 'Хранилище недоступно. Настройки действуют до перезагрузки.'
+                    : 'Настройки сохраняются автоматически в этом браузере.'}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </dialog>
+  )
+}

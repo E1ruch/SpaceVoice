@@ -10,7 +10,12 @@ export async function mockApi(
     method: string
     body: Record<string, unknown>
   }[] = []
-  const user = { id: '4', display_name: people[4], email: 'demo@example.org' }
+  const user = {
+    id: '4',
+    display_name: people[4],
+    email: 'demo@example.org',
+    avatar: '',
+  }
   const spaces = opts.empty
     ? []
     : [{ id: 'a', name: 'Орбита', role: opts.owner ? 'owner' : 'member' }]
@@ -66,7 +71,10 @@ export async function mockApi(
       opts.signedIn = false
       return route.fulfill({ status: 204 })
     }
-    if (path === 'me') return send(user)
+    if (path === 'me') {
+      if (method === 'PATCH') Object.assign(user, body)
+      return send(user)
+    }
     if (path === 'spaces' && method === 'GET') return send(spaces)
     if (path === 'spaces') {
       spaces.push({ id: 'b', role: 'owner', ...body })
@@ -116,6 +124,9 @@ export async function mockApi(
         people.map((display_name, i) => ({
           id: String(i),
           display_name,
+          ...(i === 4
+            ? { display_name: user.display_name, avatar: user.avatar }
+            : {}),
           role: i === 4 ? 'owner' : 'member',
         })),
       )

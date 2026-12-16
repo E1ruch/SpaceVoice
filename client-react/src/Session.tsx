@@ -36,7 +36,20 @@ function Workspace({ user }: { user: User }) {
   useEffect(() => () => client.clear(), [client])
   return (
     <QueryClientProvider client={client}>
-      <App user={user} endSession={endSession} />
+      <App
+        user={user}
+        endSession={endSession}
+        profileSaved={(updated) => {
+          if (session.getQueryData<User>(['me'])?.id !== updated.id) return
+          void session.cancelQueries({ queryKey: ['me'] })
+          session.setQueryData(['me'], updated)
+          void client.invalidateQueries({
+            predicate: (q) =>
+              q.queryKey[0] === updated.id &&
+              String(q.queryKey[1]).endsWith('/members'),
+          })
+        }}
+      />
     </QueryClientProvider>
   )
 }

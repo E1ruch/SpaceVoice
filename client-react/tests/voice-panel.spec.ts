@@ -21,10 +21,10 @@ test('панель звонка остаётся при переходе меж�
     route.fulfill({
       contentType: 'application/javascript',
       body: `
-      export const RoomEvent = {}, Track = {}
+      export const RoomEvent = {}, Track = {Source:{Microphone:'microphone'}}
       export class Room {
-        localParticipant = { identity: '4', name: 'Алексей', isMicrophoneEnabled: false }
-        remoteParticipants = new Map([['1', { identity: '1', name: 'Мария Константинопольская', isMicrophoneEnabled: true, isSpeaking: true }]])
+        localParticipant = { identity: '4', name: 'Алексей', isMicrophoneEnabled: false, getTrackPublication() {} }
+        remoteParticipants = new Map([['1', { identity: 'guest', name: 'Мария Константинопольская', isMicrophoneEnabled: true, isSpeaking: true }]])
         canPlaybackAudio = true
         on() { return this }
         async connect() {}
@@ -60,7 +60,9 @@ test('панель звонка остаётся при переходе меж�
   await panel.getByTitle('Выключить звук комнаты').click()
   await expect(panel.getByTitle('Включить звук комнаты')).toBeVisible()
   await panel.getByTitle('Настройки звука').click()
-  await expect(panel.getByRole('combobox')).toHaveCount(2)
+  const profile = page.getByRole('dialog', { name: 'Профиль' })
+  await expect(profile.getByRole('heading', { name: 'Голос' })).toBeVisible()
+  await profile.getByRole('button', { name: 'Закрыть' }).click()
   await panel.getByTitle('Выйти').click()
   await expect(panel).toHaveCount(0)
   await expect(badge).toHaveCount(0)
@@ -79,7 +81,9 @@ test('состав комнаты обновляется без входа и з
   })
   await page.route('**/v1/spaces/a/voice-presence', (route) =>
     route.fulfill({
-      json: occupied ? { '5': [{ id: '1', name: 'Мария', muted: true }] } : {},
+      json: occupied
+        ? { '5': [{ id: 'guest', name: 'Мария', muted: true }] }
+        : {},
     }),
   )
   await page.goto('/')

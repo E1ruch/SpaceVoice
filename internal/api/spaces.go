@@ -36,6 +36,7 @@ type channel struct {
 }
 
 type member struct {
+	Avatar      []byte   `json:"avatar,omitempty"`
 	ID          string   `json:"id"`
 	DisplayName string   `json:"display_name"`
 	Role        string   `json:"role"`
@@ -203,7 +204,7 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current ses
 		return
 	}
 	replyList[member](s, w, r, `
-		SELECT u.id, u.display_name, m.role, m.role_ids,m.color FROM member_access m JOIN users u ON u.id=m.user_id
+		SELECT u.avatar, u.id, u.display_name, m.role, m.role_ids,m.color FROM member_access m JOIN users u ON u.id=m.user_id
 		WHERE m.space_id=$1 AND ($2::uuid IS NULL OR m.user_id>$2)
 		ORDER BY m.user_id LIMIT 100`, id, after)
 }

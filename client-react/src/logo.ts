@@ -52,7 +52,7 @@ export async function thumbnail(file: File) {
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = 96
     const context = canvas.getContext('2d')
-    if (!context) throw Error('Не удалось подготовить логотип.')
+    if (!context) throw Error('Не удалось подготовить изображение.')
     const side = Math.min(width, height)
     context.imageSmoothingQuality = 'high'
     context.drawImage(

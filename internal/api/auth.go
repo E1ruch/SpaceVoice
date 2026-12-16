@@ -21,6 +21,7 @@ import (
 const sessionCookie = "spacevoice_session"
 
 type user struct {
+	Avatar      []byte `json:"avatar,omitempty"`
 	ID          string `json:"id"`
 	Email       string `json:"email"`
 	DisplayName string `json:"display_name"`
@@ -208,8 +209,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var account user
 	var hash string
 	err := s.db.QueryRow(r.Context(), `
-		SELECT id, email, display_name, password_hash FROM users WHERE email = $1`, input.Email).
-		Scan(&account.ID, &account.Email, &account.DisplayName, &hash)
+		SELECT id, email, display_name, avatar, password_hash FROM users WHERE email = $1`, input.Email).
+		Scan(&account.ID, &account.Email, &account.DisplayName, &account.Avatar, &hash)
 	missing := errors.Is(err, pgx.ErrNoRows)
 	if err != nil && !missing {
 		s.databaseError(w, r, err)
@@ -316,8 +317,57 @@ func (s *Server) authenticated(next func(http.ResponseWriter, *http.Request, ses
 	}
 }
 
-func (s *Server) me(w http.ResponseWriter, _ *http.Request, current session) {
+func (s *Server) me(w http.ResponseWriter, r *http.Request, current session) {
+	// Keep image bytes out of routine session checks.
+	err := s.db.QueryRow(r.Context(), "SELECT display_name, avatar FROM users WHERE id=$1", current.User.ID).Scan(&current.User.DisplayName, &current.User.Avatar)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
 	reply(w, http.StatusOK, current.User)
+}
+
+func (s *Server) updateProfile(w http.ResponseWriter, r *http.Request, current session) {
+	var input struct {
+		DisplayName *string `json:"display_name"`
+		Avatar      *[]byte `json:"avatar"`
+	}
+	if !readJSONLimit(w, r, &input, 68<<10) {
+		return
+	}
+	if input.DisplayName == nil && input.Avatar == nil {
+		fail(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if input.DisplayName != nil {
+		*input.DisplayName = strings.TrimSpace(*input.DisplayName)
+		if !validText(*input.DisplayName, 40) || strings.ContainsAny(*input.DisplayName, "\r\n") {
+			fail(w, http.StatusBadRequest, "invalid_display_name")
+			return
+		}
+	}
+	// Omitted fields are left untouched. An empty avatar restores initials.
+	var avatar []byte
+	if input.Avatar != nil {
+		normalized, err := normalizeLogo(*input.Avatar)
+		if err != nil {
+			fail(w, http.StatusBadRequest, "invalid_avatar")
+			return
+		}
+		avatar = normalized
+	}
+	var account user
+	err := s.db.QueryRow(r.Context(), `
+  UPDATE users SET display_name=COALESCE($2,display_name),
+    avatar=CASE WHEN $3 THEN $4::bytea ELSE avatar END
+  WHERE id=$1 RETURNING id,email,display_name,avatar`,
+		current.User.ID, input.DisplayName, input.Avatar != nil, avatar).
+		Scan(&account.ID, &account.Email, &account.DisplayName, &account.Avatar)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, account)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, current session) {

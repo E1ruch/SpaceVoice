@@ -1,10 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client'
+import {
+  Room,
+  RoomEvent,
+  Track,
+  type LocalAudioTrack,
+  type RemoteTrack,
+} from 'livekit-client'
 import { ApiError, api, explain, type Channel } from './api'
 import { createPortal } from 'react-dom'
 import { GlassCard } from '@/components/liquid-glass'
+import {
+  capture,
+  defaults,
+  MicrophoneGain,
+  processing,
+  type VoicePreferences,
+} from './voicePreferences'
 import { VoiceControls } from './VoiceControls'
-import { VoiceRoster, type VoicePerson } from './VoiceRoster'
+import {
+  VoiceRoster,
+  withProfile,
+  type VoiceProfiles,
+  type VoicePerson,
+} from './VoiceRoster'
 
 type Phase = 'joining' | 'connected' | 'reconnecting' | 'failed'
 const status: Record<Phase, string> = {
@@ -15,6 +33,9 @@ const status: Record<Phase, string> = {
 }
 type Attempt = {
   room: Room
+  gain: MicrophoneGain
+  devices: { input: string; output: string }
+  changes: Promise<void>
   cancel: AbortController
   tracks: Set<RemoteTrack>
   wantMic: boolean
@@ -33,7 +54,10 @@ async function muteLocal(room: Room) {
 
 type Props = {
   channel: Channel
+  preferences?: VoicePreferences
   close: () => void
+  profiles?: VoiceProfiles
+  voiceSettings?: () => void
   profile?: () => void
   server?: string
   glass?: boolean
@@ -45,8 +69,11 @@ type Props = {
 
 export function VoiceRoom({
   channel,
+  preferences = defaults,
   close,
   profile,
+  profiles,
+  voiceSettings,
   server,
   glass,
   dock,
@@ -64,6 +91,65 @@ export function VoiceRoom({
   const [people, setPeople] = useState<VoicePerson[]>([])
   const silent = useRef(false)
   const [soundOff, setSoundOff] = useState(false)
+
+  const latest = useRef(preferences)
+  useEffect(() => {
+    latest.current = preferences
+    active.current?.gain.setVolume(preferences.micVolume)
+    audio.current?.querySelectorAll('audio').forEach((element) => {
+      element.volume = preferences.playback / 100
+    })
+  }, [preferences])
+
+  const {
+    input,
+    output,
+    mode,
+    noiseSuppression,
+    echoCancellation,
+    autoGainControl,
+  } = preferences
+  useEffect(() => {
+    const attempt = active.current
+    if (!attempt || phase !== 'connected') return
+    const room = attempt.room
+    const previous = attempt.devices
+    attempt.devices = { input, output }
+    async function apply() {
+      if (
+        previous.output !== output &&
+        'setSinkId' in HTMLMediaElement.prototype
+      ) {
+        if (!(await room.switchActiveDevice('audiooutput', output)))
+          throw new Error()
+      }
+      const track = room.localParticipant.getTrackPublication(
+        Track.Source.Microphone,
+      )?.audioTrack
+      if (!track || active.current !== attempt) return
+      if (
+        previous.input !== input &&
+        !(await room.switchActiveDevice('audioinput', input))
+      )
+        throw new Error()
+      if (active.current === attempt)
+        await track.applyConstraints(processing(latest.current))
+    }
+    attempt.changes = attempt.changes.then(apply).catch(() => {
+      if (active.current === attempt)
+        setError(
+          'Не удалось применить настройки звука. Проверьте выбранные устройства.',
+        )
+    })
+  }, [
+    phase,
+    input,
+    output,
+    mode,
+    noiseSuppression,
+    echoCancellation,
+    autoGainControl,
+  ])
 
   function setSilent(value: boolean) {
     silent.current = value
@@ -101,11 +187,15 @@ export function VoiceRoom({
     const room = new Room()
     const attempt: Attempt = {
       room,
+      gain: new MicrophoneGain(),
+      devices: { input: 'default', output: 'default' },
+      changes: Promise.resolve(),
       cancel: new AbortController(),
       tracks: new Set(),
       wantMic: false,
       reconnecting: false,
     }
+    attempt.gain.setVolume(latest.current.micVolume)
     active.current = attempt
     const current = () => active.current === attempt
     const syncMic = () => {
@@ -147,6 +237,7 @@ export function VoiceRoom({
         return
       attempt.tracks.add(track)
       const element = track.attach()
+      element.volume = latest.current.playback / 100
       element.muted = silent.current
       audio.current.append(element)
     }
@@ -225,6 +316,35 @@ export function VoiceRoom({
     }
   }
 
+  async function enableMic(attempt: Attempt) {
+    const participant = attempt.room.localParticipant
+    if (participant.getTrackPublication(Track.Source.Microphone)?.track) {
+      const publication = await participant.setMicrophoneEnabled(true)
+      if (publication?.track && attempt.wantMic && active.current === attempt)
+        publication.track.mediaStreamTrack.enabled = true
+      return publication
+    }
+    // Apply gain before publishing, including when input volume is set to zero.
+    const [track] = await participant.createTracks({
+      audio: capture(latest.current),
+    })
+    try {
+      if (active.current !== attempt || !attempt.wantMic) {
+        track.stop()
+        return
+      }
+      await (track as LocalAudioTrack).setProcessor(attempt.gain)
+      if (active.current !== attempt || !attempt.wantMic) {
+        track.stop()
+        return
+      }
+      return await participant.publishTrack(track)
+    } catch (error) {
+      track.stop()
+      throw error
+    }
+  }
+
   async function toggleMic() {
     const attempt = active.current
     if (!attempt || micPending) return
@@ -236,8 +356,7 @@ export function VoiceRoom({
     setError('')
     try {
       if (enabling) {
-        const published =
-          await attempt.room.localParticipant.setMicrophoneEnabled(true)
+        const published = await enableMic(attempt)
         if (active.current !== attempt) published?.track?.stop()
         else if (!attempt.wantMic) await muteLocal(attempt.room)
       } else {
@@ -283,8 +402,8 @@ export function VoiceRoom({
       {connected && active.current && people.length ? (
         <VoiceControls
           glass={glass}
-          room={active.current.room}
-          person={people[0]}
+          person={withProfile(people[0], profiles)}
+          voiceSettings={voiceSettings}
           count={people.length}
           location={[channel.name, server].filter(Boolean).join(' / ')}
           status={status[phase]}
@@ -351,6 +470,7 @@ export function VoiceRoom({
       {roster &&
         createPortal(
           <VoiceRoster
+            profiles={profiles}
             people={
               connected
                 ? people.map((p, index) => (index ? p : { ...p, muted }))

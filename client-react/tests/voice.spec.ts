@@ -54,6 +54,13 @@ test('два браузера публикуют и получают аудио 
     for (const page of pages) {
       await expect.poll(() => page.locator('audio').evaluateAll(elements => elements.some(node => (node as HTMLAudioElement).currentTime > 0))).toBe(true)
     }
+    await pages[0].getByTitle('Настройки звука').click()
+    const profile = pages[0].getByRole('dialog', { name: 'Профиль' })
+    await profile.getByRole('slider').last().press('ArrowLeft')
+    await expect(pages[0].locator('audio').first()).toHaveJSProperty('volume', 0.99)
+    await profile.getByRole('radio', { name: /Студия/ }).check()
+    await profile.getByRole('button', { name: 'Закрыть' }).click()
+    await expect(pages[0].getByRole('alert')).toHaveCount(0)
     await pages[0].getByRole('button', {name:'Выключить микрофон'}).click()
     await expect(pages[0].getByRole('button', {name:'Включить микрофон'})).toBeVisible()
     await pages[0].getByRole('button', {name:'Выйти', exact:true}).click()

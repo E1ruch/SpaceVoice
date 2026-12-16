@@ -108,6 +108,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/login", s.request(s.login))
 	mux.HandleFunc("POST /v1/auth/logout", s.request(s.authenticated(s.logout)))
 	mux.HandleFunc("GET /v1/me", s.request(s.authenticated(s.me)))
+	mux.HandleFunc("PATCH /v1/me", s.request(s.authenticated(s.updateProfile)))
 	mux.HandleFunc("GET /v1/spaces", s.request(s.authenticated(s.listSpaces)))
 	mux.HandleFunc("POST /v1/spaces", s.request(s.authenticated(s.createSpace)))
 	s.registerSpaceSettings(mux)

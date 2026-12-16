@@ -12,7 +12,6 @@ import {
   VideoOffIcon,
 } from '@hugeicons/core-free-icons'
 import { Avatar } from './Chat'
-import type { Room } from 'livekit-client'
 
 import {
   GlassButtonGroup,
@@ -41,71 +40,8 @@ function Duration() {
   )
 }
 
-function Devices({ room, open }: { room: Room; open: boolean }) {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
-  const [error, setError] = useState('')
-  const [pending, setPending] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    const media = navigator.mediaDevices
-    if (!media?.enumerateDevices) return
-    const refresh = () =>
-      media
-        .enumerateDevices()
-        .then(setDevices)
-        .catch(() => setError('Устройства недоступны'))
-    void refresh()
-    media.addEventListener('devicechange', refresh)
-    return () => media.removeEventListener('devicechange', refresh)
-  }, [open])
-  async function change(kind: 'audioinput' | 'audiooutput', id: string) {
-    setPending(true)
-    setError('')
-    try {
-      if (!(await room.switchActiveDevice(kind, id)))
-        setError('Не удалось сменить устройство')
-    } catch {
-      setError('Не удалось сменить устройство')
-    } finally {
-      setPending(false)
-    }
-  }
-  return (
-    <div className="voice-devices">
-      {(['audioinput', 'audiooutput'] as const).map((kind) => {
-        const input = kind === 'audioinput'
-        const options = devices.filter(
-          (d) => d.kind === kind && d.deviceId && d.deviceId !== 'default',
-        )
-        const supported = input || 'setSinkId' in HTMLMediaElement.prototype
-        return (
-          <label key={kind}>
-            {input ? 'Микрофон' : 'Вывод звука'}
-            <select
-              disabled={pending || !supported || !options.length}
-              value={
-                open ? (room.getActiveDevice(kind) ?? 'default') : 'default'
-              }
-              onChange={(event) => void change(kind, event.target.value)}
-            >
-              <option value="default">Системный по умолчанию</option>
-              {options.map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || 'Устройство ' + (i + 1)}
-                </option>
-              ))}
-            </select>
-          </label>
-        )
-      })}
-      {error && <div role="alert">{error}</div>}
-    </div>
-  )
-}
-
 type ControlsProps = {
   glass?: boolean
-  room: Room
   person: VoicePerson
   location: string
   status: string
@@ -116,11 +52,11 @@ type ControlsProps = {
   toggleMic: () => void
   toggleSound: () => void
   leave: () => void
+  voiceSettings?: () => void
   profile?: () => void
 }
 
 export function VoiceControls(props: ControlsProps) {
-  const [settings, setSettings] = useState(false)
   const { person, muted, silent } = props
   const Tool = props.glass ? GlassButtonGroupItem : 'button'
   const mic = muted ? 'Включить микрофон' : 'Выключить микрофон'
@@ -157,10 +93,9 @@ export function VoiceControls(props: ControlsProps) {
     </Tool>,
     <Tool
       key="settings"
-      aria-expanded={settings}
       title="Настройки звука"
       aria-label="Настройки звука"
-      onClick={() => setSettings(!settings)}
+      onClick={props.voiceSettings}
     >
       {icon(Settings02Icon)}
     </Tool>,
@@ -191,11 +126,6 @@ export function VoiceControls(props: ControlsProps) {
           {icon(ScreenShareIcon, 17)}Демонстрация
         </button>
       </div>
-      <div className="voice-settings" inert={!settings} data-open={settings}>
-        <div>
-          <Devices room={props.room} open={settings} />
-        </div>
-      </div>
       <div
         className="voice-line voice-self"
         data-speaking={person.speaking && !muted}
@@ -206,7 +136,7 @@ export function VoiceControls(props: ControlsProps) {
           title={person.name}
         >
           <span className="voice-avatar">
-            <Avatar name={person.name} />
+            <Avatar name={person.name} avatar={person.avatar} />
           </span>
           <span className="voice-copy">
             <b>{person.name}</b>

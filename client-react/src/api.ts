@@ -1,6 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 
-export type User = { id: string; email: string; display_name: string }
+export type User = {
+  id: string
+  email: string
+  display_name: string
+  avatar?: string
+}
 export type Space = {
   id: string
   name: string
@@ -21,7 +26,7 @@ export function accessFor(space?: Space) {
     invites: owner || !!space?.manage_invites,
   }
 }
-export type Member = Pick<User, 'id' | 'display_name'> &
+export type Member = Pick<User, 'id' | 'display_name' | 'avatar'> &
   Pick<Space, 'role'> & { role_ids?: string[]; color?: string }
 export type Channel = {
   id: string
@@ -45,6 +50,7 @@ const errors: Record<string, string> = {
   invalid_origin: 'Проверьте адрес приложения и APP_ORIGIN на сервере.',
   invalid_credentials: 'Неверная почта или пароль.',
   invalid_credentials_format: 'Проверьте почту и длину пароля.',
+  invalid_avatar: 'Не удалось сохранить аватар. Выберите другое изображение.',
   invalid_display_name: 'Имя должно содержать от 1 до 40 символов.',
   email_in_use: 'Эта почта уже зарегистрирована.',
   auth_rate_limited: 'Слишком много попыток. Попробуйте через минуту.',

@@ -314,7 +314,7 @@ export function ServerSettings({
         <div className="settingsList">
           {matched.map((m) => (
             <div key={m.id} className="settingsPerson">
-              <Avatar name={m.display_name} />
+              <Avatar name={m.display_name} avatar={m.avatar} />
               <div className="min-w-0 flex-1 wrap-anywhere">
                 <b style={{ color: m.color }}>{m.display_name}</b>
                 {m.role === 'owner' ? (
