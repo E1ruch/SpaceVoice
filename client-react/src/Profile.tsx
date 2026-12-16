@@ -23,6 +23,8 @@ import { ProfileEditor } from './ProfileEditor'
 import { Avatar } from './Chat'
 import {
   capture,
+  talkKeyLabel,
+  validTalkKey,
   suppressNoise,
   rnnoiseEnabled,
   defaults,
@@ -361,6 +363,7 @@ export function Profile({
           </div>
           <GlassAccordionBasic
             glass={glass}
+            initialSection={initialVoice ? 'voice' : 'settings'}
             sections={[
               {
                 value: 'settings',
@@ -375,6 +378,16 @@ export function Profile({
                     >
                       {icon(UserCircleIcon)}Мой профиль
                     </button>
+                  </div>
+                ),
+              },
+              {
+                value: 'voice',
+                title: 'Голос и видео',
+                hint: '',
+                icon: icon(AudioWaveformIcon),
+                content: (
+                  <div className="profileLinks">
                     <button
                       aria-current={voice ? 'page' : undefined}
                       onClick={() => setVoice(true)}
@@ -472,6 +485,7 @@ export function Profile({
                     !devices.some((d) => d.kind === 'audioinput' && d.deviceId)
                   }
                 />
+                <TalkSettings glass={glass} preferences={preferences} />
                 <fieldset className="profileModes">
                   <legend>Обработка голоса</legend>
                   {modes.map(([id, title, description, shape]) => (
@@ -553,5 +567,81 @@ export function Profile({
         </div>
       </div>
     </dialog>
+  )
+}
+
+function TalkSettings({
+  glass,
+  preferences,
+}: Pick<Props, 'glass' | 'preferences'>) {
+  const { values, change } = preferences
+  const [recording, setRecording] = useState(false)
+  const label = 'Нажми и говори'
+  const toggle = (pushToTalk: boolean) => change({ pushToTalk })
+  return (
+    <section className="talkSettings">
+      <div className="talkRow">
+        {glass ? (
+          <Switch
+            label={label}
+            description="Удерживайте клавишу или кнопку микрофона, чтобы говорить."
+            size="sm"
+            theme="dark"
+            checked={values.pushToTalk}
+            onChange={toggle}
+          />
+        ) : (
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={values.pushToTalk}
+              onChange={(e) => toggle(e.target.checked)}
+            />{' '}
+            {label}
+          </label>
+        )}
+      </div>
+      {values.pushToTalk && (
+        <div className="talkRow">
+          <div>
+            <b>Клавиша передачи</b>
+            <p className="profileHint">
+              {recording
+                ? 'Буква, цифра, пробел или Ё. Esc — отмена.'
+                : 'Работает в активной вкладке вне полей ввода.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Назначить клавишу"
+            aria-pressed={recording}
+            onClick={(e) => {
+              e.currentTarget.focus()
+              setRecording(true)
+            }}
+            onBlur={() => setRecording(false)}
+            onKeyDown={(e) => {
+              if (!recording || e.key === 'Tab') return
+              e.preventDefault()
+              e.stopPropagation()
+              if (e.key === 'Escape') setRecording(false)
+              else if (
+                !e.repeat &&
+                !e.ctrlKey &&
+                !e.altKey &&
+                !e.metaKey &&
+                validTalkKey(e.code)
+              ) {
+                change({ talkKey: e.code })
+                setRecording(false)
+              }
+            }}
+          >
+            {recording ? 'Нажмите клавишу' : talkKeyLabel(values.talkKey)}
+          </button>
+        </div>
+      )}
+    </section>
   )
 }

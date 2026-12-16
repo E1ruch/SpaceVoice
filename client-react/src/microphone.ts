@@ -88,12 +88,20 @@ export class MicrophoneProcessor {
   processedTrack?: MediaStreamTrack
   private path?: MicrophonePath
   private ownContext?: AudioContext
+  private muted = false
   private volume = 100
   private enabled = false
   constructor(private notify: (message: string) => void) {}
+  setMuted(muted: boolean) {
+    this.muted = muted
+    if (!this.path) return
+    const { gain, context } = this.path.gain
+    gain.cancelScheduledValues(context.currentTime)
+    gain.setValueAtTime(muted ? 0 : this.volume / 100, context.currentTime)
+  }
   setVolume(volume: number) {
     this.volume = volume
-    if (this.path)
+    if (this.path && !this.muted)
       this.path.gain.gain.setTargetAtTime(
         volume / 100,
         this.path.gain.context.currentTime,
@@ -113,7 +121,7 @@ export class MicrophoneProcessor {
     const context = this.ownContext ?? audioContext
     const path = new MicrophonePath(context, track, this.notify)
     this.path = path
-    path.gain.gain.value = this.volume / 100
+    path.gain.gain.value = this.muted ? 0 : this.volume / 100
     const output = context.createMediaStreamDestination()
     path.gain.connect(output)
     this.processedTrack = output.stream.getAudioTracks()[0]

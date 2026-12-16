@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 import { GlassCard } from '@/components/liquid-glass'
 import {
   capture,
+  talkKeyLabel,
   defaults,
   rnnoiseEnabled,
   processing,
@@ -39,6 +40,7 @@ type Attempt = {
   changes: Promise<void>
   cancel: AbortController
   tracks: Set<RemoteTrack>
+  micChanges: Promise<void>
   wantMic: boolean
   reconnecting: boolean
 }
@@ -169,6 +171,8 @@ export function VoiceRoom({
   function dispose() {
     const attempt = active.current
     if (!attempt) return
+    attempt.wantMic = false
+    attempt.processor.setMuted(true)
     active.current = undefined
     attempt.cancel.abort()
     attempt.room.removeAllListeners()
@@ -202,6 +206,7 @@ export function VoiceRoom({
       changes: Promise.resolve(),
       cancel: new AbortController(),
       tracks: new Set(),
+      micChanges: Promise.resolve(),
       wantMic: false,
       reconnecting: false,
     }
@@ -272,6 +277,7 @@ export function VoiceRoom({
       .on(RoomEvent.Reconnecting, () => {
         if (!current()) return
         attempt.reconnecting = true
+        if (latest.current.pushToTalk) requestMic(false)
         if (!room.localParticipant.isMicrophoneEnabled) attempt.wantMic = false
         setPhase('reconnecting')
         syncMic()
@@ -356,26 +362,46 @@ export function VoiceRoom({
     }
   }
 
-  async function toggleMic() {
+  function requestMic(enabling: boolean) {
     const attempt = active.current
-    if (!attempt || micPending) return
-    const enabling = muted
-    if (enabling && (attempt.reconnecting || phase !== 'connected')) return
+    if (
+      !attempt ||
+      attempt.wantMic === enabling ||
+      (enabling && attempt.reconnecting)
+    )
+      return
     attempt.wantMic = enabling
-    if (!enabling) setMuted(true)
+    // Close the audio path immediately, even during permission or publication.
+    attempt.processor.setMuted(!enabling)
+    if (!enabling) {
+      const track = attempt.room.localParticipant.getTrackPublication(
+        Track.Source.Microphone,
+      )?.track
+      if (track) track.mediaStreamTrack.enabled = false
+      setMuted(true)
+    }
+    attempt.micChanges = attempt.micChanges.then(async () => {
+      if (active.current !== attempt || attempt.wantMic !== enabling) return
+      await applyMic(attempt, enabling)
+    })
+  }
+
+  async function applyMic(attempt: Attempt, enabling: boolean) {
     setMicPending(true)
     setError('')
     try {
       if (enabling) {
         const published = await enableMic(attempt)
         if (active.current !== attempt) published?.track?.stop()
-        else if (!attempt.wantMic) await muteLocal(attempt.room)
       } else {
         await muteLocal(attempt.room)
       }
     } catch {
       if (active.current === attempt) {
-        if (enabling) attempt.wantMic = false
+        if (enabling) {
+          attempt.wantMic = false
+          attempt.processor.setMuted(true)
+        }
         setError(
           enabling
             ? 'Микрофон недоступен. Проверьте разрешение в браузере или продолжайте слушать.'
@@ -392,6 +418,47 @@ export function VoiceRoom({
       }
     }
   }
+
+  const { pushToTalk, talkKey } = preferences
+  useEffect(() => {
+    if (!pushToTalk || phase !== 'connected') return
+    const release = () => requestMic(false)
+    release()
+    const down = (e: KeyboardEvent) => {
+      if (
+        e.code !== talkKey ||
+        e.repeat ||
+        e.isComposing ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey ||
+        document.hidden ||
+        document.querySelector('dialog[open], [role="dialog"]') ||
+        (e.target instanceof Element &&
+          e.target.closest(
+            'input, textarea, select, [contenteditable], [role="textbox"]',
+          ))
+      )
+        return
+      e.preventDefault()
+      requestMic(true)
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.code === talkKey) release()
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up, true)
+    window.addEventListener('blur', release)
+    document.addEventListener('visibilitychange', release)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up, true)
+      window.removeEventListener('blur', release)
+      document.removeEventListener('visibilitychange', release)
+      release()
+    }
+  }, [pushToTalk, talkKey, phase, channel.id])
 
   const connected = phase === 'connected' || phase === 'reconnecting'
   useEffect(() => {
@@ -419,8 +486,12 @@ export function VoiceRoom({
           status={status[phase]}
           muted={muted}
           silent={soundOff}
-          disabled={micPending || (muted && phase === 'reconnecting')}
-          toggleMic={toggleMic}
+          disabled={
+            (!pushToTalk && micPending) || (muted && phase === 'reconnecting')
+          }
+          toggleMic={() => requestMic(muted)}
+          holdMic={pushToTalk ? requestMic : undefined}
+          talkKey={talkKeyLabel(talkKey)}
           toggleSound={() => setSilent(!soundOff)}
           leave={leave}
           profile={profile}

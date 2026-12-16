@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { VoiceRoom } from './VoiceRoom'
+import { defaults } from './voicePreferences'
 
 const harness = vi.hoisted(() => {
   const handlers = new Map<string, (...args: any[]) => void>()
@@ -223,4 +224,38 @@ test('sound control mutes existing and new tracks without enabling the microphon
   expect(
     harness.room.localParticipant.setMicrophoneEnabled,
   ).not.toHaveBeenCalled()
+})
+
+test('push-to-talk closes immediately when released during a pending unmute', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      server_url: 'ws://localhost:7880',
+      participant_token: 'test',
+    }),
+  )
+  const participant = harness.room.localParticipant
+  let finish!: () => void
+  participant.setMicrophoneEnabled.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    participant.isMicrophoneEnabled = true
+  })
+  render(
+    <VoiceRoom
+      channel={channel}
+      close={vi.fn()}
+      preferences={{ ...defaults, pushToTalk: true }}
+    />,
+  )
+  await screen.findByText('Подключено')
+  fireEvent.keyDown(window, { code: 'KeyV' })
+  await waitFor(() =>
+    expect(participant.setMicrophoneEnabled).toHaveBeenCalledOnce(),
+  )
+  fireEvent.keyUp(window, { code: 'KeyV' })
+  expect(harness.track.mediaStreamTrack.enabled).toBe(false)
+  finish()
+  await waitFor(() => expect(harness.publication.mute).toHaveBeenCalledOnce())
+  expect(participant.isMicrophoneEnabled).toBe(false)
 })

@@ -48,6 +48,8 @@ type ControlsProps = {
   muted: boolean
   silent: boolean
   disabled: boolean
+  holdMic?: (held: boolean) => void
+  talkKey: string
   toggleMic: () => void
   toggleSound: () => void
   leave: () => void
@@ -58,7 +60,13 @@ type ControlsProps = {
 export function VoiceControls(props: ControlsProps) {
   const { person, muted, silent } = props
   const Tool = props.glass ? GlassButtonGroupItem : 'button'
-  const mic = muted ? 'Включить микрофон' : 'Выключить микрофон'
+  const mic = props.holdMic
+    ? muted
+      ? 'Удерживайте кнопку или ' + props.talkKey + ', чтобы говорить'
+      : 'Отпустите, чтобы выключить микрофон'
+    : muted
+      ? 'Включить микрофон'
+      : 'Выключить микрофон'
   const sound = silent ? 'Включить звук комнаты' : 'Выключить звук комнаты'
   const tools = [
     <Tool
@@ -67,7 +75,13 @@ export function VoiceControls(props: ControlsProps) {
       disabled={props.disabled}
       title={mic}
       aria-label={mic}
-      onClick={props.toggleMic}
+      onClick={props.holdMic ? undefined : props.toggleMic}
+      onPointerDown={(e) => {
+        if (!props.holdMic || e.button !== 0) return
+        e.currentTarget.setPointerCapture(e.pointerId)
+        props.holdMic(true)
+      }}
+      onLostPointerCapture={() => props.holdMic?.(false)}
     >
       <HugeiconsIcon
         key={mic}

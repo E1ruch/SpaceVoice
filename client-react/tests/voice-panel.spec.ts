@@ -61,7 +61,7 @@ test('панель звонка остаётся при переходе меж�
   await expect(panel.getByTitle('Включить звук комнаты')).toBeVisible()
   await panel.getByTitle('Настройки звука').click()
   const profile = page.getByRole('dialog', { name: 'Профиль' })
-  await expect(profile.getByRole('heading', { name: 'Голос' })).toBeVisible()
+  await expect(profile.getByRole('heading', { name: 'Голос', exact: true })).toBeVisible()
   await profile.getByRole('button', { name: 'Закрыть' }).click()
   await panel.getByTitle('Выйти').click()
   await expect(panel).toHaveCount(0)

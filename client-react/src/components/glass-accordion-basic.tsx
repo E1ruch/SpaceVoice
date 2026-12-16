@@ -26,11 +26,13 @@ type Section = {
 export function GlassAccordionBasic({
   glass,
   sections,
+  initialSection,
 }: {
   glass: boolean
   sections: Section[]
+  initialSection?: string
 }) {
-  const [open, setOpen] = useState([sections[0].value])
+  const [open, setOpen] = useState([initialSection ?? sections[0].value])
   const heading = (section: Section) => (
     <span className="flex min-w-0 flex-1 items-center gap-3">
       <span className="text-[#63afff]">{section.icon}</span>

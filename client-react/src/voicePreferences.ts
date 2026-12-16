@@ -1,6 +1,20 @@
 import { useState } from 'react'
 
+export function validTalkKey(code: string) {
+  return /^(Key[A-Z]|Digit[0-9]|Space|Backquote|Numpad[0-9])$/.test(
+    code,
+  )
+}
+
+export function talkKeyLabel(code: string) {
+  if (code === 'Space') return 'Пробел'
+  if (code === 'Backquote') return 'Ё / `'
+  return code.replace(/^(Key|Digit)/, '').replace('Numpad', 'Num ')
+}
+
 export type VoicePreferences = {
+  pushToTalk: boolean
+  talkKey: string
   input: string
   output: string
   micVolume: number
@@ -13,6 +27,8 @@ export type VoicePreferences = {
 }
 
 export const defaults: VoicePreferences = {
+  pushToTalk: false,
+  talkKey: 'KeyV',
   input: 'default',
   output: 'default',
   micVolume: 100,
@@ -29,6 +45,10 @@ function readPreferences(key: string) {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
     // Keep existing browser processing for profiles saved before RNNoise.
     if (saved && saved.denoiser === undefined) saved.denoiser = 'browser'
+    if (saved) {
+      saved.pushToTalk ??= defaults.pushToTalk
+      if (!validTalkKey(saved.talkKey)) saved.talkKey = defaults.talkKey
+    }
     if (
       saved &&
       ['browser', 'rnnoise'].includes(saved.denoiser) &&
