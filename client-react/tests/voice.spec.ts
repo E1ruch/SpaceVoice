@@ -47,7 +47,7 @@ test('два браузера публикуют и получают аудио 
       return page
     }))
     for (const page of pages) {
-      await expect(page.getByText('В комнате (2)', { exact: false })).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(2)
       await page.getByRole('button', {name:'Включить микрофон'}).click()
       await expect(page.getByRole('button', {name:'Выключить микрофон'})).toBeVisible()
     }
@@ -67,7 +67,7 @@ test('два браузера публикуют и получают аудио 
     await pages[0].getByRole('button', {name:'Выключить микрофон'}).click()
     await expect(pages[0].getByRole('button', {name:'Включить микрофон'})).toBeVisible()
     await pages[0].getByRole('button', {name:'Выйти', exact:true}).click()
-    await expect(pages[1].getByText('В комнате (1)', { exact: false })).toBeVisible()
+    await expect(pages[1].getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(1)
   } finally {
     await browser.close()
   }
@@ -115,14 +115,14 @@ test('изменение приватного доступа отключает 
     await expect(preview.getByLabel('Микрофон выключен')).toBeVisible()
     await memberPage.getByRole('button', { name: 'Тест приватного голоса', exact: true }).click()
     for (const page of [ownerPage, memberPage]) {
-      await expect(page.getByText('В комнате (2)', { exact: false })).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(2)
     }
     const updated = await owner.context.request.patch('/v1/channels/' + room, {
       headers, data: { permissions: { private: true, member_ids: [] } },
     })
     expect(updated.status(), await updated.text()).toBe(200)
     await expect(memberPage.getByRole('status')).toContainText('Нет подключения', { timeout: 10000 })
-    await expect(ownerPage.getByText('В комнате (1)', { exact: false })).toBeVisible()
+    await expect(ownerPage.getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(1)
     await expect(ownerPage.getByRole('status')).toContainText('Подключено')
     const remaining = await member.context.request.get('/v1/spaces/' + space + '/voice-presence')
     expect(remaining.status()).toBe(200)

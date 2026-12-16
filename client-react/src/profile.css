@@ -24,12 +24,13 @@ dialog.profileDialog {
   min-height: 0;
 }
 .profileSide {
-  padding: 27px 16px 18px;
+  padding: 27px 12px 18px;
+  overflow-y: auto;
   background: #111114;
   border-right: 1px solid #ffffff0f;
 }
 .profileAccount,
-.profileSide button,
+.profileSide :is(.profileLinks button, .profileExit),
 .profileBar,
 .micCheck,
 .profileSwitches,
@@ -63,17 +64,46 @@ dialog.profileDialog {
   font-size: 16px;
 }
 .profileAccount span:not(.avatar),
-.profileCategory,
 .profileHint,
 .profileModes span {
   color: var(--sv-secondary);
   font-size: 13px;
 }
-.profileCategory {
-  padding: 0 12px 10px;
-  font-weight: 550;
+.profileLinks {
+  display: grid;
+  gap: 3px;
 }
-.profileSide button {
+.profileGlass > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.profileGlass input[role='switch'] {
+  appearance: none;
+  width: 50px;
+  height: 22px;
+  border-radius: 12px;
+  background: #45454d;
+  padding: 2px;
+  cursor: pointer;
+}
+.profileGlass input[role='switch']::before {
+  content: '';
+  display: block;
+  width: 28px;
+  height: 18px;
+  background: white;
+  border-radius: 10px;
+}
+.profileGlass input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.profileGlass .profileHint {
+  margin-top: 10px;
+  line-height: 1.45;
+}
+.profileSide :is(.profileLinks button, .profileExit) {
   padding: 12px;
   font-weight: 550;
   border-radius: 14px;
@@ -251,7 +281,7 @@ dialog.profileDialog {
 }
 @media (max-width: 970px) {
   .profileLayout {
-    grid-template-columns: 202px minmax(0, 1fr);
+    grid-template-columns: 226px minmax(0, 1fr);
   }
   .profileBody {
     padding: 20px;
@@ -267,7 +297,7 @@ dialog.profileDialog {
 .profileBar h2 {
   margin-right: auto;
 }
-.profileSide button:not([aria-current]):hover {
+.profileSide :is(.profileLinks button, .profileExit):not([aria-current]):hover {
   background-color: #ffffff09;
 }
 .profileEditor {

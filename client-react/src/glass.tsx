@@ -12,7 +12,13 @@ export function useGlass() {
   const [available, setAvailable] = useState(
     () => !!document.createElement('canvas').getContext('webgl2'),
   )
-  const [enabled, setEnabled] = useState(true)
+  const [enabled, setEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('spacevoice.glass') !== 'off'
+    } catch {
+      return true
+    }
+  })
   const [reduced, setReduced] = useState(
     () => matchMedia('(prefers-reduced-motion: reduce)').matches,
   )
@@ -29,7 +35,14 @@ export function useGlass() {
   }, [])
   return {
     glass: available && enabled && !reduced,
-    toggle: () => setEnabled(!enabled),
+    toggle: () => {
+      setEnabled(!enabled)
+      try {
+        localStorage.setItem('spacevoice.glass', enabled ? 'off' : 'on')
+      } catch {
+        // Keep the current preference in memory when storage is blocked.
+      }
+    },
     reason: reduced
       ? 'Включено уменьшение движения'
       : available

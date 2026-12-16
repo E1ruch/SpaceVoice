@@ -415,7 +415,6 @@ export function VoiceRoom({
           glass={glass}
           person={withProfile(people[0], profiles)}
           voiceSettings={voiceSettings}
-          count={people.length}
           location={[channel.name, server].filter(Boolean).join(' / ')}
           status={status[phase]}
           muted={muted}

@@ -327,16 +327,6 @@ export function App({
         </svg>
         <strong>SpaceVoice</strong>
         <button
-          role="switch"
-          aria-checked={glass}
-          disabled={!!reason}
-          title={reason || 'Переключить эффект стекла'}
-          onClick={toggle}
-        >
-          Стекло
-          <i />
-        </button>
-        <button
           aria-label="Профиль"
           title={user.display_name}
           onClick={() => open('Профиль')}
@@ -594,6 +584,8 @@ export function App({
           <Profile
             user={user}
             initialVoice={dialog.voiceSettings}
+            toggleGlass={toggle}
+            glassReason={reason}
             profileSaved={profileSaved}
             preferences={preferences}
             glass={glass}

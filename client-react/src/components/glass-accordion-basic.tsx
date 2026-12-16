@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Accordion,
   AccordionHeader,
@@ -30,7 +30,7 @@ export function GlassAccordionBasic({
   glass: boolean
   sections: Section[]
 }) {
-  const initial = [sections[0].value]
+  const [open, setOpen] = useState([sections[0].value])
   const heading = (section: Section) => (
     <span className="flex min-w-0 flex-1 items-center gap-3">
       <span className="text-[#63afff]">{section.icon}</span>
@@ -48,7 +48,8 @@ export function GlassAccordionBasic({
         variant="tiles"
         tempo="quick"
         bounce={false}
-        defaultValue={initial}
+        value={open}
+        onValueChange={setOpen}
       >
         {sections.map((section) => (
           <GlassAccordionItem
@@ -70,7 +71,7 @@ export function GlassAccordionBasic({
       </GlassAccordion>
     )
   return (
-    <Accordion defaultValue={initial} className="grid gap-1">
+    <Accordion value={open} onValueChange={setOpen} className="grid gap-1">
       {sections.map((section) => (
         <AccordionItem
           key={section.value}

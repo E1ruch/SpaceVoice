@@ -5,6 +5,7 @@ import {
   Cancel01Icon,
   HeadphonesIcon,
   Logout01Icon,
+  PaintBoardIcon,
   Mic01Icon,
   MusicNote01Icon,
   Settings02Icon,
@@ -15,6 +16,7 @@ import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { api, ApiError, explain, type User } from './api'
+import { GlassAccordionBasic } from './components/glass-accordion-basic'
 import { GlassTabsBasic } from './components/glass-tabs-basic'
 import { MicrophonePath } from './microphone'
 import { ProfileEditor } from './ProfileEditor'
@@ -193,6 +195,8 @@ function MicCheck({
 type Props = {
   user: User
   initialVoice?: boolean
+  toggleGlass: () => void
+  glassReason: string
   profileSaved: (user: User) => void
   glass: boolean
   preferences: ReturnType<typeof useVoicePreferences>
@@ -204,6 +208,8 @@ export function Profile({
   user,
   profileSaved,
   initialVoice = false,
+  toggleGlass,
+  glassReason,
   glass,
   preferences,
   close,
@@ -353,19 +359,68 @@ export function Profile({
               <span title={user.email}>{user.email}</span>
             </div>
           </div>
-          <div className="profileCategory">Настройки</div>
-          <button
-            aria-current={!voice ? 'page' : undefined}
-            onClick={() => setVoice(false)}
-          >
-            {icon(UserCircleIcon)}Мой профиль
-          </button>
-          <button
-            aria-current={voice ? 'page' : undefined}
-            onClick={() => setVoice(true)}
-          >
-            {icon(Mic01Icon)}Голос
-          </button>
+          <GlassAccordionBasic
+            glass={glass}
+            sections={[
+              {
+                value: 'settings',
+                title: 'Настройки',
+                hint: '',
+                icon: icon(Settings02Icon),
+                content: (
+                  <div className="profileLinks">
+                    <button
+                      aria-current={!voice ? 'page' : undefined}
+                      onClick={() => setVoice(false)}
+                    >
+                      {icon(UserCircleIcon)}Мой профиль
+                    </button>
+                    <button
+                      aria-current={voice ? 'page' : undefined}
+                      onClick={() => setVoice(true)}
+                    >
+                      {icon(Mic01Icon)}Голос
+                    </button>
+                  </div>
+                ),
+              },
+              {
+                value: 'appearance',
+                title: 'Оформление',
+                hint: '',
+                icon: icon(PaintBoardIcon),
+                content: (
+                  <div className="profileGlass">
+                    {glass ? (
+                      <Switch
+                        label="Стекло"
+                        labelSide="left"
+                        theme="dark"
+                        size="sm"
+                        checked={glass}
+                        onChange={toggleGlass}
+                      />
+                    ) : (
+                      <label>
+                        Стекло
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={glass}
+                          disabled={!!glassReason}
+                          onChange={toggleGlass}
+                        />
+                      </label>
+                    )}
+                    <p className="profileHint">
+                      {glassReason ||
+                        'Прозрачность и блики на элементах интерфейса.'}
+                    </p>
+                  </div>
+                ),
+              },
+            ]}
+          />
           <button
             className="profileExit"
             onClick={logout}

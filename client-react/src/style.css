@@ -73,7 +73,6 @@ nav,
 .composer,
 .person,
 h1,
-button[role='switch'],
 .field {
   display: flex;
   align-items: center;
@@ -95,32 +94,7 @@ small {
   border-radius: 8px;
   padding: 2px 7px;
 }
-button[role='switch'] {
-  gap: 9px;
-  margin-left: auto;
-  font-size: 14px;
-  color: var(--sv-secondary);
-  margin-right: 10px;
-}
-i {
-  border-radius: 20px;
-  width: 34px;
-  background: #48484c;
-  padding: 3px;
-}
-i:after {
-  display: block;
-  content: '';
-  height: 14px;
-  width: 14px;
-  border-radius: 50%;
-  background: white;
-}
-[aria-checked='true'] i {
-  background: white;
-}
-[aria-checked='true'] i:after {
-  background: black;
+header > button[aria-label='Профиль'] {
   margin-left: auto;
 }
 .layout,

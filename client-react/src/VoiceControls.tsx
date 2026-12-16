@@ -45,7 +45,6 @@ type ControlsProps = {
   person: VoicePerson
   location: string
   status: string
-  count: number
   muted: boolean
   silent: boolean
   disabled: boolean
@@ -140,7 +139,6 @@ export function VoiceControls(props: ControlsProps) {
           </span>
           <span className="voice-copy">
             <b>{person.name}</b>
-            <span>В комнате ({props.count})</span>
           </span>
           {person.speaking && !muted && <VoiceWave />}
         </button>
