@@ -12,10 +12,11 @@ import { GlassCard } from '@/components/liquid-glass'
 import {
   capture,
   defaults,
-  MicrophoneGain,
+  rnnoiseEnabled,
   processing,
   type VoicePreferences,
 } from './voicePreferences'
+import { MicrophoneProcessor } from './microphone'
 import { VoiceControls } from './VoiceControls'
 import {
   VoiceRoster,
@@ -33,7 +34,7 @@ const status: Record<Phase, string> = {
 }
 type Attempt = {
   room: Room
-  gain: MicrophoneGain
+  processor: MicrophoneProcessor
   devices: { input: string; output: string }
   changes: Promise<void>
   cancel: AbortController
@@ -85,6 +86,7 @@ export function VoiceRoom({
   const audio = useRef<HTMLDivElement>(null)
   const [phase, setPhase] = useState<Phase>('joining')
   const [error, setError] = useState('')
+  const [noiseNotice, setNoiseNotice] = useState('')
   const [muted, setMuted] = useState(true)
   const [micPending, setMicPending] = useState(false)
   const [playBlocked, setPlayBlocked] = useState(false)
@@ -95,7 +97,7 @@ export function VoiceRoom({
   const latest = useRef(preferences)
   useEffect(() => {
     latest.current = preferences
-    active.current?.gain.setVolume(preferences.micVolume)
+    active.current?.processor.setVolume(preferences.micVolume)
     audio.current?.querySelectorAll('audio').forEach((element) => {
       element.volume = preferences.playback / 100
     })
@@ -105,6 +107,7 @@ export function VoiceRoom({
     input,
     output,
     mode,
+    denoiser,
     noiseSuppression,
     echoCancellation,
     autoGainControl,
@@ -112,7 +115,7 @@ export function VoiceRoom({
   useEffect(() => {
     const attempt = active.current
     if (!attempt || phase !== 'connected') return
-    const room = attempt.room
+    const { room, processor } = attempt
     const previous = attempt.devices
     attempt.devices = { input, output }
     async function apply() {
@@ -132,8 +135,11 @@ export function VoiceRoom({
         !(await room.switchActiveDevice('audioinput', input))
       )
         throw new Error()
+      if (active.current !== attempt) return
+      const settings = latest.current
+      await track.applyConstraints(processing(settings))
       if (active.current === attempt)
-        await track.applyConstraints(processing(latest.current))
+        await processor.setFilter(rnnoiseEnabled(settings))
     }
     attempt.changes = attempt.changes.then(apply).catch(() => {
       if (active.current === attempt)
@@ -146,6 +152,7 @@ export function VoiceRoom({
     input,
     output,
     mode,
+    denoiser,
     noiseSuppression,
     echoCancellation,
     autoGainControl,
@@ -178,6 +185,7 @@ export function VoiceRoom({
   async function join() {
     if (active.current) return
     setError('')
+    setNoiseNotice('')
     setSilent(false)
     setMuted(true)
     setMicPending(false)
@@ -187,7 +195,9 @@ export function VoiceRoom({
     const room = new Room()
     const attempt: Attempt = {
       room,
-      gain: new MicrophoneGain(),
+      processor: new MicrophoneProcessor((message) => {
+        if (active.current === attempt) setNoiseNotice(message)
+      }),
       devices: { input: 'default', output: 'default' },
       changes: Promise.resolve(),
       cancel: new AbortController(),
@@ -195,7 +205,7 @@ export function VoiceRoom({
       wantMic: false,
       reconnecting: false,
     }
-    attempt.gain.setVolume(latest.current.micVolume)
+    attempt.processor.setVolume(latest.current.micVolume)
     active.current = attempt
     const current = () => active.current === attempt
     const syncMic = () => {
@@ -333,7 +343,8 @@ export function VoiceRoom({
         track.stop()
         return
       }
-      await (track as LocalAudioTrack).setProcessor(attempt.gain)
+      await attempt.processor.setFilter(rnnoiseEnabled(latest.current))
+      await (track as LocalAudioTrack).setProcessor(attempt.processor)
       if (active.current !== attempt || !attempt.wantMic) {
         track.stop()
         return
@@ -446,6 +457,7 @@ export function VoiceRoom({
           Включить звук
         </button>
       )}
+      {connected && noiseNotice && <div role="alert">{noiseNotice}</div>}
       {error && <div role="alert">{error}</div>}
     </>
   )

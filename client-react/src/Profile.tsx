@@ -15,10 +15,14 @@ import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
 import { api, ApiError, explain, type User } from './api'
+import { GlassTabsBasic } from './components/glass-tabs-basic'
+import { MicrophonePath } from './microphone'
 import { ProfileEditor } from './ProfileEditor'
 import { Avatar } from './Chat'
 import {
   capture,
+  suppressNoise,
+  rnnoiseEnabled,
   defaults,
   type VoicePreferences,
   type useVoicePreferences,
@@ -29,13 +33,13 @@ const modes = [
   [
     'isolation',
     'Изоляция голоса',
-    'Убирает фоновый шум и эхо, выравнивает громкость.',
+    'Снижает шум и эхо, выравнивает громкость.',
     AudioWaveformIcon,
   ],
   [
     'studio',
     'Студия',
-    'Передаёт звук без шумоподавления и автокоррекции.',
+    'Передаёт звук без фильтров и усиления.',
     MusicNote01Icon,
   ],
   [
@@ -61,11 +65,14 @@ function MicCheck({
   values,
   glass,
   refresh,
+  needsPermission,
 }: {
   values: VoicePreferences
   glass: boolean
   refresh: () => void
+  needsPermission: boolean
 }) {
+  const [notice, setNotice] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState('')
   const meter = useRef<HTMLDivElement>(null)
@@ -78,6 +85,7 @@ function MicCheck({
     let disposed = false
     let stream: MediaStream | undefined
     let context: AudioContext | undefined
+    let path: MicrophonePath | undefined
     let frame = 0
     function fail() {
       if (disposed) return
@@ -87,7 +95,8 @@ function MicCheck({
       setRunning(false)
     }
     async function start() {
-      context = new AudioContext()
+      setNotice('')
+      context = new AudioContext({ sampleRate: 48000 })
       await context.resume()
       if (disposed) return
       const input = await navigator.mediaDevices.getUserMedia({
@@ -102,7 +111,10 @@ function MicCheck({
       input.getAudioTracks()[0].onended = fail
       const analyser = context.createAnalyser()
       analyser.fftSize = 4096
-      context.createMediaStreamSource(input).connect(analyser)
+      path = new MicrophonePath(context, input.getAudioTracks()[0], setNotice)
+      await path.filter(rnnoiseEnabled(values))
+      if (disposed) return
+      path.gain.connect(analyser)
       const samples = new Float32Array(analyser.fftSize)
       let peak = 0
       let last = performance.now()
@@ -125,6 +137,7 @@ function MicCheck({
     return () => {
       disposed = true
       cancelAnimationFrame(frame)
+      path?.destroy()
       stream?.getTracks().forEach((t) => t.stop())
       void context?.close()
       if (meter.current) meter.current.style.width = '0%'
@@ -134,6 +147,7 @@ function MicCheck({
     values.input,
     values.mode,
     values.echoCancellation,
+    values.denoiser,
     values.noiseSuppression,
     values.autoGainControl,
   ])
@@ -166,8 +180,11 @@ function MicCheck({
       <p className="profileHint">
         {running
           ? 'Говорите в микрофон, чтобы увидеть уровень сигнала.'
-          : 'Проверка не включает микрофон в комнате. Звук не записывается.'}
+          : needsPermission
+            ? 'Запустите проверку, чтобы разрешить доступ к микрофонам.'
+            : 'Проверка не включает микрофон в комнате. Звук не записывается.'}
       </p>
+      {running && notice && <div role="alert">{notice}</div>}
       {error && <div role="alert">{error}</div>}
     </>
   )
@@ -311,11 +328,6 @@ export function Profile({
             </label>
           )}
         </div>
-        {input && !list.length && (
-          <p className="profileHint">
-            Запустите проверку, чтобы разрешить доступ к микрофонам.
-          </p>
-        )}
         {!supported && (
           <p className="profileHint">Вывод звука выбирается в системе.</p>
         )}
@@ -397,7 +409,14 @@ export function Profile({
                   {device(true)}
                   {device(false)}
                 </div>
-                <MicCheck values={values} glass={glass} refresh={refresh} />
+                <MicCheck
+                  values={values}
+                  glass={glass}
+                  refresh={refresh}
+                  needsPermission={
+                    !devices.some((d) => d.kind === 'audioinput' && d.deviceId)
+                  }
+                />
                 <fieldset className="profileModes">
                   <legend>Обработка голоса</legend>
                   {modes.map(([id, title, description, shape]) => (
@@ -440,6 +459,32 @@ export function Profile({
                         </label>
                       ),
                     )}
+                  </div>
+                )}
+                {suppressNoise(values) && (
+                  <div className="noiseSelector">
+                    <div>
+                      <b>Фильтр шума</b>
+                      <p className="profileHint">
+                        {values.denoiser === 'rnnoise'
+                          ? 'Нейросеть обрабатывает голос на этом устройстве.'
+                          : 'Встроенное шумоподавление браузера.'}
+                      </p>
+                    </div>
+                    <GlassTabsBasic
+                      label="Фильтр шума"
+                      name="denoiser"
+                      glass={glass}
+                      disabled={false}
+                      options={
+                        [
+                          { value: 'browser', label: 'Браузер' },
+                          { value: 'rnnoise', label: 'RNNoise' },
+                        ] as const
+                      }
+                      value={values.denoiser}
+                      onValueChange={(denoiser) => change({ denoiser })}
+                    />
                   </div>
                 )}
                 <p className="profileHint">

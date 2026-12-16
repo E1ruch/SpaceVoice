@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import type { AudioProcessorOptions } from 'livekit-client'
 
 export type VoicePreferences = {
   input: string
@@ -7,6 +6,7 @@ export type VoicePreferences = {
   micVolume: number
   playback: number
   mode: 'isolation' | 'studio' | 'custom'
+  denoiser: 'browser' | 'rnnoise'
   noiseSuppression: boolean
   echoCancellation: boolean
   autoGainControl: boolean
@@ -18,6 +18,7 @@ export const defaults: VoicePreferences = {
   micVolume: 100,
   playback: 100,
   mode: 'isolation',
+  denoiser: 'rnnoise',
   noiseSuppression: true,
   echoCancellation: true,
   autoGainControl: true,
@@ -26,8 +27,11 @@ export const defaults: VoicePreferences = {
 function readPreferences(key: string) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+    // Keep existing browser processing for profiles saved before RNNoise.
+    if (saved && saved.denoiser === undefined) saved.denoiser = 'browser'
     if (
       saved &&
+      ['browser', 'rnnoise'].includes(saved.denoiser) &&
       Object.entries(defaults).every(
         ([k, v]) => typeof saved[k] === typeof v,
       ) &&
@@ -60,10 +64,18 @@ export function useVoicePreferences(userId: string) {
   return { values, change, temporary }
 }
 
+export function suppressNoise(p: VoicePreferences) {
+  return p.mode === 'isolation' || (p.mode === 'custom' && p.noiseSuppression)
+}
+
+export function rnnoiseEnabled(p: VoicePreferences) {
+  return suppressNoise(p) && p.denoiser === 'rnnoise'
+}
+
 export function processing(p: VoicePreferences) {
   const enabled = p.mode === 'isolation'
   return {
-    noiseSuppression: p.mode === 'custom' ? p.noiseSuppression : enabled,
+    noiseSuppression: suppressNoise(p) && p.denoiser === 'browser',
     echoCancellation: p.mode === 'custom' ? p.echoCancellation : enabled,
     autoGainControl: p.mode === 'custom' ? p.autoGainControl : enabled,
   }
@@ -73,43 +85,5 @@ export function capture(p: VoicePreferences) {
   return {
     ...processing(p),
     ...(p.input !== 'default' && { deviceId: p.input }),
-  }
-}
-
-// The room owns the AudioContext. Only release the nodes created for this track.
-export class MicrophoneGain {
-  name = 'SpaceVoice microphone level'
-  processedTrack?: MediaStreamTrack
-  private source?: MediaStreamAudioSourceNode
-  private gain?: GainNode
-  private volume = 100
-  setVolume(volume: number) {
-    this.volume = volume
-    if (this.gain)
-      this.gain.gain.setTargetAtTime(
-        volume / 100,
-        this.gain.context.currentTime,
-        0.01,
-      )
-  }
-  async init({ track, audioContext }: AudioProcessorOptions) {
-    this.source = audioContext.createMediaStreamSource(new MediaStream([track]))
-    this.gain = audioContext.createGain()
-    this.gain.gain.value = this.volume / 100
-    const output = audioContext.createMediaStreamDestination()
-    this.source.connect(this.gain).connect(output)
-    this.processedTrack = output.stream.getAudioTracks()[0]
-  }
-  async restart(options: AudioProcessorOptions) {
-    await this.destroy()
-    await this.init(options)
-  }
-  async destroy() {
-    this.source?.disconnect()
-    this.gain?.disconnect()
-    this.processedTrack?.stop()
-    this.gain = undefined
-    this.source = undefined
-    this.processedTrack = undefined
   }
 }
