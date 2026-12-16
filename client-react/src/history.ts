@@ -25,29 +25,43 @@ export function merge(
   incoming: Message[],
   older = false,
 ): History {
-  // The common case is a single append. Avoid sorting all loaded pages for it.
-  if (!older && incoming.length === 1) {
-    const item = incoming[0]
-    if (item.channel_id !== channel) return history
-    if (
-      item.seq === history.through + 1 &&
-      (history.messages.at(-1)?.seq ?? 0) === history.through
-    ) {
-      return {
-        ...history,
-        through: item.seq,
-        messages: [...history.messages, item],
-      }
-    }
-    if (
-      item.seq <= history.through &&
-      item.seq >= (history.messages[0]?.seq ?? 1)
+  // REST pages usually extend one end without overlapping any events.
+  // Only an explicit before_seq request may move the pagination boundary.
+  const first = history.messages[0]?.seq
+  const start = older ? first - incoming.length : history.through + 1
+  if (
+    incoming.length &&
+    (older || (history.messages.at(-1)?.seq ?? 0) === history.through) &&
+    incoming.every(
+      (item, i) => item.channel_id === channel && item.seq === start + i,
     )
-      return history
+  ) {
+    return older
+      ? {
+          messages: [...incoming, ...history.messages],
+          through: history.through,
+          earlier: incoming.length === pageSize && start > 1,
+        }
+      : {
+          ...history,
+          messages: [...history.messages, ...incoming],
+          through: history.through + incoming.length,
+        }
   }
+  if (
+    !older &&
+    incoming.every(
+      (item) => item.channel_id !== channel || item.seq <= history.through,
+    )
+  )
+    return history
   const bySeq = new Map(history.messages.map((m) => [m.seq, m]))
   for (const message of incoming) {
-    if (message.channel_id === channel) bySeq.set(message.seq, message)
+    if (
+      message.channel_id === channel &&
+      (older || message.seq > history.through)
+    )
+      bySeq.set(message.seq, message)
   }
   let through = history.through
   while (bySeq.has(through + 1)) through++

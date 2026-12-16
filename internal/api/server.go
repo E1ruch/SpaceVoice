@@ -166,6 +166,20 @@ func reply(w http.ResponseWriter, status int, value any) {
 	}
 }
 
+func replyList[T any](s *Server, w http.ResponseWriter, r *http.Request, sql string, args ...any) {
+	rows, err := s.db.Query(r.Context(), sql, args...)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[T])
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, items)
+}
+
 func fail(w http.ResponseWriter, status int, code string) {
 	reply(w, status, map[string]string{"error": code})
 }

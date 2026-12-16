@@ -71,3 +71,22 @@ test('Курсор не перескакивает через пропуски �
   expect(restored.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4])
   expect(merge(restored, 'a', [make(4)])).toBe(restored)
 })
+
+test('Запоздалый дубль не сдвигает границу предыдущей страницы', () => {
+  const page = (start: number) =>
+    Array.from({ length: 100 }, (_, i) => ({
+      ...messages[0],
+      seq: start + i,
+      id: String(start + i),
+    }))
+  const initial = initialHistory(page(201))
+  const duplicate = merge(initial, 'a', [page(1)[0]])
+  expect(duplicate).toBe(initial)
+  const older = merge(duplicate, 'a', page(101), true)
+  expect(older.messages[0].seq).toBe(101)
+  expect(older.earlier).toBe(true)
+  const complete = merge(older, 'a', page(1), true)
+  expect(complete.messages).toHaveLength(300)
+  expect(complete.earlier).toBe(false)
+  expect(complete.through).toBe(300)
+})

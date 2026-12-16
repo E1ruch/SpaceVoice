@@ -108,7 +108,11 @@ func (s *Server) deleteChannel(w http.ResponseWriter, r *http.Request, current s
 		_, err = tx.Exec(ctx, "DELETE FROM messages WHERE channel_id=$1", id)
 	}
 	if err == nil {
-		_, err = tx.Exec(ctx, "DELETE FROM server_channels WHERE id=$1", id)
+		_, err = tx.Exec(ctx, `WITH deleted AS (
+            DELETE FROM server_channels WHERE id=$1 RETURNING id,kind
+        )
+        SELECT pg_notify('spacevoice_events','permissions:'||id::text)
+        FROM deleted WHERE kind='text'`, id)
 	}
 	if err == nil {
 		err = tx.Commit(ctx)

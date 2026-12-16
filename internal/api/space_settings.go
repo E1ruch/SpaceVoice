@@ -109,30 +109,16 @@ type bannedMember struct {
 	Name string `json:"display_name"`
 }
 
-func settingsList[T any](s *Server, w http.ResponseWriter, r *http.Request, id, sql string) {
-	rows, err := s.db.Query(r.Context(), sql, id)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[T])
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusOK, items)
-}
-
 func (s *Server) listRoles(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[spaceRole](s, w, r, id, `SELECT id,name,color,can_send,can_voice,can_view,manage_channels,manage_roles,manage_invites FROM space_roles WHERE space_id=$1 ORDER BY position,id`)
+	replyList[spaceRole](s, w, r, `SELECT id,name,color,can_send,can_voice,can_view,manage_channels,manage_roles,manage_invites FROM space_roles WHERE space_id=$1 ORDER BY position,id`, id)
 }
 
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[activeInvite](s, w, r, id, `SELECT id,expires_at,expires_minutes,max_uses,uses,role_ids::text[],temporary FROM invites WHERE space_id=$1 AND used_at IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) ORDER BY expires_at DESC,id`)
+	replyList[activeInvite](s, w, r, `SELECT id,expires_at,expires_minutes,max_uses,uses,role_ids::text[],temporary FROM invites WHERE space_id=$1 AND used_at IS NULL AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) ORDER BY expires_at DESC,id`, id)
 }
 
 func (s *Server) listBans(w http.ResponseWriter, r *http.Request, id string) {
-	settingsList[bannedMember](s, w, r, id, `SELECT u.id,u.display_name FROM space_bans b JOIN users u ON u.id=b.user_id WHERE b.space_id=$1 ORDER BY u.display_name,u.id`)
+	replyList[bannedMember](s, w, r, `SELECT u.id,u.display_name FROM space_bans b JOIN users u ON u.id=b.user_id WHERE b.space_id=$1 ORDER BY u.display_name,u.id`, id)
 }
 
 var roleColor = regexp.MustCompile("^#[a-fA-F0-9]{6}$")

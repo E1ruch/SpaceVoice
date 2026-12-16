@@ -192,6 +192,10 @@ func TestChatAcrossReplicas(t *testing.T) {
 	secretURL := second + "/v1/channels/" + secret.ID + "/messages"
 	msg := map[string]string{"text": "секрет", "client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9"}
 	callJSON(t, browser, secretURL, http.MethodPost, msg, browserHeaders, 201, nil)
+	callJSON(t, native, secretURL+"?before_seq=-1", http.MethodGet, nil, nativeHeaders, 404, nil)
+	for _, cursor := range []string{"before_seq=-1", "after_seq=x", "after_seq=0&before_seq=1"} {
+		callJSON(t, browser, secretURL+"?"+cursor, http.MethodGet, nil, browserHeaders, 400, nil)
+	}
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
 	callJSON(t, native, secretURL, http.MethodPost, msg, nativeHeaders, 404, nil)
 	sendEvent(t, ctx, conn, event{Type: "subscribe", ChannelID: secret.ID})
@@ -255,6 +259,19 @@ func TestChatAcrossReplicas(t *testing.T) {
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 200, nil)
 	callJSON(t, native, secretURL, http.MethodPost, next, nativeHeaders, 201, nil)
 	callJSON(t, native, editURL+"/copy", http.MethodPost, nil, nativeHeaders, 404, nil)
+	watchChannel := func(id string) *websocket.Conn {
+		t.Helper()
+		watch, _, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{HTTPHeader: nativeHeaders})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { watch.CloseNow() })
+		sendEvent(t, ctx, watch, event{Type: "subscribe", ChannelID: id})
+		if got := takeEvent(t, ctx, watch); got.Type != "subscribed" {
+			t.Fatal(got)
+		}
+		return watch
+	}
 	for _, suffix := range []string{" (копия)", " (копия 2)"} {
 		var copied channel
 		callJSON(t, browser, editURL+"/copy", http.MethodPost, nil, browserHeaders, 201, &copied)
@@ -267,10 +284,15 @@ func TestChatAcrossReplicas(t *testing.T) {
 		if len(copiedMessages) != 0 {
 			t.Fatal("copied history")
 		}
+		listener := watchChannel(copied.ID)
 		callJSON(t, native, copyURL+"/messages", http.MethodPost, msg, nativeHeaders, 201, nil)
 		callJSON(t, native, copyURL, http.MethodDelete, nil, nativeHeaders, 404, nil)
+		if got := takeEvent(t, ctx, listener); got.Type != "message.created" || got.ChannelID != copied.ID {
+			t.Fatalf("copy subscription: %+v", got)
+		}
 		if suffix == " (копия 2)" {
 			callJSON(t, browser, copyURL, http.MethodDelete, nil, browserHeaders, 204, nil)
+			expectDisconnect(t, ctx, listener)
 			callJSON(t, native, copyURL+"/messages", http.MethodGet, nil, nativeHeaders, 404, nil)
 		}
 	}
@@ -296,21 +318,9 @@ func TestChatAcrossReplicas(t *testing.T) {
 	}
 	access := map[string]any{"name": renamed.Name, "permissions": channelPermissions{Private: true, MemberIDs: []string{}}}
 	callJSON(t, native, editURL, http.MethodPatch, access, nativeHeaders, 404, nil)
-	watch, _, err := websocket.Dial(ctx, socketURL, &websocket.DialOptions{HTTPHeader: nativeHeaders})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer watch.CloseNow()
-	sendEvent(t, ctx, watch, event{Type: "subscribe", ChannelID: secret.ID})
-	if got := takeEvent(t, ctx, watch); got.Type != "subscribed" {
-		t.Fatal(got)
-	}
+	watch := watchChannel(secret.ID)
 	callJSON(t, browser, editURL, http.MethodPatch, access, browserHeaders, 200, nil)
-	wait, stop := context.WithTimeout(ctx, 3*time.Second)
-	defer stop()
-	if _, _, err := watch.Read(wait); err == nil || wait.Err() != nil {
-		t.Fatal("subscription survived revocation", err)
-	}
+	expectDisconnect(t, ctx, watch)
 	callJSON(t, native, secretURL, http.MethodGet, nil, nativeHeaders, 404, nil)
 	callJSON(t, native, secretURL, http.MethodPost, msg, nativeHeaders, 404, nil)
 	callJSON(t, browser, secretURL, http.MethodGet, nil, browserHeaders, 200, nil)
@@ -451,6 +461,24 @@ func TestChatAcrossReplicas(t *testing.T) {
 				timings = append(timings, time.Since(start))
 				if got.Message == nil || got.Message.ID != sent.ID || got.Message.Seq != int64(19+i) {
 					t.Fatalf("unexpected event: %+v", got)
+				}
+			}
+			for _, page := range []struct {
+				query       string
+				first, last int64
+			}{
+				{"", 19, 118}, {"?before_seq=19", 1, 18}, {"?after_seq=0", 1, 100},
+				{"?after_seq=118", 0, -1}, {"?before_seq=1", 0, -1},
+			} {
+				var items []message
+				callJSON(t, native, messagesURL+page.query, http.MethodGet, nil, nativeHeaders, 200, &items)
+				if items == nil || int64(len(items)) != page.last-page.first+1 {
+					t.Fatalf("history %q: unexpected page length %d", page.query, len(items))
+				}
+				for i, item := range items {
+					if item.Seq != page.first+int64(i) {
+						t.Fatalf("history %q at %d: seq %d", page.query, i, item.Seq)
+					}
 				}
 			}
 			slices.Sort(timings)

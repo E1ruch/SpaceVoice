@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -30,68 +29,71 @@ func readMessage(row pgx.Row) (message, error) {
 	return m, err
 }
 
-func (s *Server) requireChannel(w http.ResponseWriter, r *http.Request, id, userID, kind string) bool {
-	err := s.canAccessChannel(r.Context(), id, userID, kind)
-	if errors.Is(err, pgx.ErrNoRows) {
-		fail(w, http.StatusNotFound, "channel_not_found")
-	} else if err != nil {
-		s.databaseError(w, r, err)
-	}
-	return err == nil
-}
-
 func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, current session) {
 	id, ok := pathID(w, r)
-	if !ok || !s.requireChannel(w, r, id, current.User.ID, "text") {
+	if !ok {
 		return
 	}
 	query := r.URL.Query()
-	after := query.Get("after_seq")
-	before := query.Get("before_seq")
-	if after != "" && before != "" {
-		fail(w, http.StatusBadRequest, "invalid_cursor")
-		return
-	}
-	// Read history and check membership against the same snapshot in case
-	// access changed after requireChannel.
-	sql := "SELECT " + messageColumns + ` FROM messages WHERE channel_id=$1 AND EXISTS (
-		SELECT 1 FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
-		WHERE c.id=$1 AND m.user_id=$2 AND ` + channelAccess + ")"
+	after, before := query.Get("after_seq"), query.Get("before_seq")
 	args := []any{id, current.User.ID}
+	filter, order := "", "DESC"
 	if after != "" || before != "" {
-		cursorText := after
-		if before != "" {
-			cursorText = before
+		value := before
+		if after != "" {
+			value, filter, order = after, " AND seq > $3", "ASC"
+		} else {
+			filter = " AND seq < $3"
 		}
-		cursor, err := strconv.ParseInt(cursorText, 10, 64)
-		if err != nil || cursor < 0 {
-			fail(w, http.StatusBadRequest, "invalid_cursor")
+		cursor, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || cursor < 0 || (after != "" && before != "") {
+			// Preserve channel_not_found precedence even for malformed cursors.
+			err = s.canAccessChannel(r.Context(), id, current.User.ID, "text")
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				fail(w, http.StatusNotFound, "channel_not_found")
+			case err != nil:
+				s.databaseError(w, r, err)
+			default:
+				fail(w, http.StatusBadRequest, "invalid_cursor")
+			}
 			return
 		}
 		args = append(args, cursor)
-		if after != "" {
-			sql += " AND seq > $3"
-		} else {
-			sql += " AND seq < $3"
+	}
+
+	// One snapshot for visibility and history. An accessible empty page gives
+	// one NULL row via LEFT JOIN. A missing or hidden channel gives no rows.
+	rows, err := s.db.Query(r.Context(), `
+        SELECT page.* FROM server_channels c
+        JOIN member_access m ON m.space_id=c.space_id
+        LEFT JOIN LATERAL (
+            SELECT `+messageColumns+` FROM messages
+            WHERE channel_id=c.id`+filter+`
+            ORDER BY seq `+order+` LIMIT 100
+        ) page ON true
+        WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+`
+        ORDER BY page.seq`, args...)
+	if err != nil {
+		s.databaseError(w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (message, error) {
+		if row.RawValues()[0] == nil {
+			return message{}, nil
 		}
-	}
-	if after != "" {
-		sql += " ORDER BY seq ASC LIMIT 100"
-	} else {
-		sql += " ORDER BY seq DESC LIMIT 100"
-	}
-	rows, err := s.db.Query(r.Context(), sql, args...)
+		return readMessage(row)
+	})
 	if err != nil {
 		s.databaseError(w, r, err)
 		return
 	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (message, error) { return readMessage(row) })
-	if err != nil {
-		s.databaseError(w, r, err)
+	if len(items) == 0 {
+		fail(w, http.StatusNotFound, "channel_not_found")
 		return
 	}
-	if after == "" {
-		slices.Reverse(items)
+	if items[0].ID == "" {
+		items = items[:0]
 	}
 	reply(w, http.StatusOK, items)
 }
@@ -148,17 +150,17 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 		return message{}, false, err
 	}
 	defer rollback(tx)
-	var lastSeq int64
 	var slowMode int
 	var canSend bool
 	err = tx.QueryRow(ctx, `
-		SELECT c.last_seq,c.slow_mode_seconds,m.can_send
+		SELECT c.slow_mode_seconds,m.can_send
 		FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
 		WHERE c.id=$1 AND c.kind='text' AND m.user_id=$2 AND `+channelAccess+` FOR UPDATE OF c`,
-		id, input.AuthorID).Scan(&lastSeq, &slowMode, &canSend)
+		id, input.AuthorID).Scan(&slowMode, &canSend)
 	if err != nil {
 		return message{}, false, err
 	}
+	// Use a fresh snapshot after acquiring the lock to see concurrent retries.
 	existing, err := readMessage(tx.QueryRow(ctx, "SELECT "+messageColumns+
 		" FROM messages WHERE channel_id=$1 AND author_id=$2 AND client_message_id=$3",
 		id, input.AuthorID, input.ClientMessageID))
@@ -187,17 +189,21 @@ func (s *Server) AppendMessage(ctx context.Context, input appendCommand) (messag
 			return message{}, false, errSlowMode
 		}
 	}
-	nextSeq := lastSeq + 1
+	// Allocate the sequence, insert and notify in one round trip. PostgreSQL
+	// publishes the notification only when the transaction commits.
 	created, err := readMessage(tx.QueryRow(ctx, `
-		INSERT INTO messages (channel_id, author_id, seq, client_message_id, body, created_at)
-		VALUES ($1, $2, $3, $4, $5, statement_timestamp()) RETURNING `+messageColumns,
-		id, input.AuthorID, nextSeq, input.ClientMessageID, input.Text))
-	if err == nil {
-		_, err = tx.Exec(ctx, "UPDATE server_channels SET last_seq=$2 WHERE id=$1", id, nextSeq)
-	}
-	if err == nil {
-		_, err = tx.Exec(ctx, "SELECT pg_notify('spacevoice_events', $1)", "message:"+id+":"+created.ID)
-	}
+        WITH advanced AS (
+            UPDATE server_channels SET last_seq=last_seq+1 WHERE id=$1
+            RETURNING id,last_seq
+        ), inserted AS (
+            INSERT INTO messages (channel_id,author_id,seq,client_message_id,body,created_at)
+            SELECT id,$2,last_seq,$3,$4,statement_timestamp() FROM advanced
+            RETURNING `+messageColumns+`
+        )
+        SELECT inserted.* FROM inserted
+        CROSS JOIN LATERAL pg_notify('spacevoice_events',
+            'message:'||inserted.channel_id::text||':'||inserted.id::text)`,
+		id, input.AuthorID, input.ClientMessageID, input.Text))
 	if err == nil {
 		err = tx.Commit(ctx)
 	}

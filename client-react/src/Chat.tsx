@@ -1,5 +1,12 @@
 import { useHistory } from './history'
-import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
+import type { Drafts } from './drafts'
 import {
   api,
   ApiError,
@@ -28,20 +35,84 @@ export function Avatar({ name }: { name: string }) {
 }
 export function filterMessages(items: Message[], query: string) {
   const needle = query.trim().toLocaleLowerCase('ru')
+  if (!needle) return items
   return items.filter((m) => m.text.toLocaleLowerCase('ru').includes(needle))
 }
-export type Draft = {
-  text: string
-  sending?: boolean
-  retry?: { id: string; text: string }
-}
+const timeFormat = new Intl.DateTimeFormat('ru', {
+  hour: '2-digit',
+  minute: '2-digit',
+})
+
+const MessageRow = memo(function MessageRow({
+  message,
+  previous,
+  member,
+  user,
+  today,
+}: {
+  message: Message
+  previous?: string
+  member?: Member
+  user: User
+  today: string
+}) {
+  const date = new Date(message.created_at)
+  const day = date.toDateString()
+  const author =
+    member?.display_name ??
+    (message.author_id === user.id ? user.display_name : 'Участник')
+  return (
+    <li data-seq={message.seq}>
+      {(!previous || new Date(previous).toDateString() !== day) && (
+        <div className="date">
+          {day === today ? 'Сегодня' : date.toLocaleDateString('ru')}
+        </div>
+      )}
+      <div className="message">
+        <Avatar name={author} />
+        <div>
+          <b style={{ color: member?.color }}>{author}</b>
+          <time dateTime={message.created_at}>{timeFormat.format(date)}</time>
+          <p>{message.text}</p>
+        </div>
+      </div>
+    </li>
+  )
+})
+
+const MessageRows = memo(function MessageRows({
+  items,
+  members,
+  user,
+  today,
+}: {
+  items: Message[]
+  members: Member[]
+  user: User
+  today: string
+}) {
+  const authors = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
+  )
+  return items.map((message, i) => (
+    <MessageRow
+      key={message.seq}
+      message={message}
+      previous={items[i - 1]?.created_at}
+      member={authors.get(message.author_id)}
+      user={user}
+      today={today}
+    />
+  ))
+})
+
 type Props = {
   user: User
   channel: Channel
   members: Member[]
   query: string
-  draft: Draft
-  change: (draft: Draft) => void
+  drafts: Drafts
   clearSearch: () => void
   endSession: () => void
 }
@@ -50,8 +121,7 @@ export function Chat({
   channel,
   members,
   query,
-  draft,
-  change,
+  drafts,
   clearSearch,
   endSession,
 }: Props) {
@@ -66,7 +136,14 @@ export function Chat({
     path,
     retry: retryConnection,
   } = useHistory(user.id, channel, endSession)
-  const items = filterMessages(history.data?.messages ?? [], query)
+  const messages = history.data?.messages
+  const items = useMemo(
+    () => filterMessages(messages ?? [], query),
+    [messages, query],
+  )
+  const draft = useSyncExternalStore(drafts.subscribe, () =>
+    drafts.get(channel.id),
+  )
   const busy = draft.sending
   const bottom = useRef(true)
   const anchor = useRef<{ node: HTMLElement; top: number } | null>(null)
@@ -79,8 +156,6 @@ export function Chat({
     ).find((row) => row.getBoundingClientRect().bottom > top)
     if (node) anchor.current = { node, top: node.getBoundingClientRect().top }
   }
-  const [error, setError] = useState('')
-  const authors = new Map(members.map((m) => [m.id, m]))
   useLayoutEffect(() => {
     const list = feed.current
     if (!list) return
@@ -102,8 +177,8 @@ export function Chat({
       draft.retry?.text === text
         ? draft.retry
         : { id: crypto.randomUUID(), text }
-    change({ ...draft, retry, sending: true })
-    setError('')
+    const pending = { text: draft.text, retry, sending: true }
+    drafts.set(channel.id, pending)
     try {
       const saved = await api<Message>(path, {
         client_message_id: retry.id,
@@ -111,16 +186,17 @@ export function Chat({
       })
       bottom.current = true
       receive(saved)
-      change({ text: '' })
+      if (drafts.get(channel.id) === pending) drafts.remove(channel.id)
       if (feed.current) clearSearch()
       requestAnimationFrame(() => {
         if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
       })
     } catch (err) {
-      change({ ...draft, retry, sending: false })
+      if (drafts.get(channel.id) === pending) {
+        drafts.set(channel.id, { text: draft.text, retry, error: explain(err) })
+      }
       if (err instanceof ApiError && err.code === 'invalid_session')
         endSession()
-      else setError(explain(err))
     }
   }
   if (status === 'denied') return <p role="alert">Канал недоступен.</p>
@@ -175,46 +251,19 @@ export function Chat({
           </li>
         )}
         {query && <li className="date">Найдено сообщений · {items.length}</li>}
-        {items.map((m, i) => {
-          const date = new Date(m.created_at)
-          const member = authors.get(m.author_id)
-          const author =
-            member?.display_name ??
-            (m.author_id === user.id ? user.display_name : 'Участник')
-          return (
-            <li key={m.seq} data-seq={m.seq}>
-              {(!i ||
-                new Date(items[i - 1].created_at).toDateString() !==
-                  date.toDateString()) && (
-                <div className="date">
-                  {date.toDateString() === new Date().toDateString()
-                    ? 'Сегодня'
-                    : date.toLocaleDateString('ru')}
-                </div>
-              )}
-              <div className="message">
-                <Avatar name={author} />
-                <div>
-                  <b style={{ color: member?.color }}>{author}</b>
-                  <time dateTime={m.created_at}>
-                    {date.toLocaleTimeString('ru', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </time>
-                  <p>{m.text}</p>
-                </div>
-              </div>
-            </li>
-          )
-        })}
+        <MessageRows
+          items={items}
+          members={members}
+          user={user}
+          today={new Date().toDateString()}
+        />
         {history.isSuccess && !items.length && (
           <li className="empty">
             {query ? 'Ничего не найдено' : 'Здесь пока нет сообщений'}
           </li>
         )}
       </ol>
-      {error && <p role="alert">{error}</p>}
+      {draft.error && <p role="alert">{draft.error}</p>}
       <div className="composer">
         <textarea
           rows={1}
@@ -223,7 +272,9 @@ export function Chat({
           value={draft.text}
           disabled={history.isPending}
           readOnly={busy}
-          onChange={(e) => change({ ...draft, text: e.target.value })}
+          onChange={(e) =>
+            drafts.set(channel.id, { ...draft, text: e.target.value })
+          }
           onKeyDown={(e) => {
             if (
               e.key === 'Enter' &&

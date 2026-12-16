@@ -110,20 +110,10 @@ func (s *Server) listSpaces(w http.ResponseWriter, r *http.Request, current sess
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `
+	replyList[space](s, w, r, `
 		SELECT s.id, s.name, m.role, s.logo, s.description,m.manage_channels,m.manage_roles,m.manage_invites,sm.temporary_until IS NOT NULL FROM member_access m JOIN space_members sm USING(space_id,user_id) JOIN spaces s ON s.id=m.space_id
 		WHERE m.user_id=$1 AND ($2::uuid IS NULL OR m.space_id>$2)
 		ORDER BY m.space_id LIMIT 100`, current.User.ID, after)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[space])
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusOK, items)
 }
 
 // Only store freshly encoded thumbnails, never original files or metadata.
@@ -196,21 +186,11 @@ func (s *Server) listChannels(w http.ResponseWriter, r *http.Request, current se
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `
+	replyList[channel](s, w, r, `
 		SELECT c.id, c.space_id, c.name, c.kind, c.is_private, c.topic, c.slow_mode_seconds
         FROM server_channels c JOIN member_access m ON m.space_id=c.space_id
         WHERE c.space_id=$1 AND ($2::uuid IS NULL OR c.id>$2) AND m.user_id=$3 AND `+channelAccess+`
         ORDER BY c.id LIMIT 100`, id, after, current.User.ID)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[channel])
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusOK, items)
 }
 
 func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current session) {
@@ -222,20 +202,10 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request, current ses
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `
+	replyList[member](s, w, r, `
 		SELECT u.id, u.display_name, m.role, m.role_ids,m.color FROM member_access m JOIN users u ON u.id=m.user_id
 		WHERE m.space_id=$1 AND ($2::uuid IS NULL OR m.user_id>$2)
 		ORDER BY m.user_id LIMIT 100`, id, after)
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[member])
-	if err != nil {
-		s.databaseError(w, r, err)
-		return
-	}
-	reply(w, http.StatusOK, items)
 }
 
 func (s *Server) createChannel(w http.ResponseWriter, r *http.Request, current session) {

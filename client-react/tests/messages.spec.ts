@@ -267,3 +267,35 @@ test('Загрузка истории и подтверждение подпис
     .poll(() => requests.filter((r) => r.path.endsWith('after_seq=6')).length)
     .toBe(2)
 })
+
+test('Ошибка отправки сохраняется с черновиком при смене канала', async ({
+  page,
+}) => {
+  await mockApi(page)
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/v1/channels/0/messages', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    await pending
+    await route.abort()
+  })
+  await page.goto('/')
+  await input(page).fill('Проверка черновика')
+  await input(page).press('Enter')
+  await expect(input(page)).not.toBeEditable()
+  await page.getByRole('button', { name: 'игры', exact: true }).click()
+  await expect(input(page)).toHaveValue('')
+  const failed = page.waitForEvent(
+    'requestfailed',
+    (req) => req.method() === 'POST',
+  )
+  release()
+  await failed
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.getByRole('button', { name: 'общий', exact: true }).click()
+  await expect(input(page)).toHaveValue('Проверка черновика')
+  await expect(input(page)).toBeEditable()
+  await expect(page.getByRole('alert')).toContainText('Не удалось связаться')
+})

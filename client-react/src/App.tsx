@@ -33,7 +33,8 @@ import {
   type Member,
   type Channel,
 } from './api'
-import { Avatar, Chat, type Draft } from './Chat'
+import { Avatar, Chat } from './Chat'
+import { createDrafts } from './drafts'
 import {
   Dialogs,
   create,
@@ -107,7 +108,7 @@ export function App({
         location.pathname + location.search,
       )
   }, [dialog?.inviteCode])
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [drafts] = useState(createDrafts)
   const searchButton = useRef<HTMLDivElement>(null)
   const spaces = useList<Space>(user, 'spaces')
   useTemporaryPresence(!!spaces.data?.some((s) => s.temporary), user.id)
@@ -410,10 +411,7 @@ export function App({
                 query={query}
                 clearSearch={() => setQuery('')}
                 endSession={endSession}
-                draft={drafts[channel.id] ?? { text: '' }}
-                change={(draft) =>
-                  setDrafts((prev) => ({ ...prev, [channel.id]: draft }))
-                }
+                drafts={drafts}
               />
             ) : (
               <div className="empty">
@@ -461,11 +459,7 @@ export function App({
           onDeleted={() => {
             setDialog(undefined)
             selectSpace('')
-            setDrafts((prev) => {
-              const next = { ...prev }
-              for (const c of channels.data ?? []) delete next[c.id]
-              return next
-            })
+            for (const c of channels.data ?? []) drafts.remove(c.id)
             void client.cancelQueries({ queryKey: [user.id, 'spaces'] })
             client.setQueryData<Space[]>([user.id, 'spaces'], (old = []) =>
               old.filter((s) => s.id !== space.id),
@@ -504,11 +498,7 @@ export function App({
             client.setQueryData<Channel[]>(key, (old = []) =>
               old.filter((item) => item.id !== c.id),
             )
-            setDrafts((prev) => {
-              const next = { ...prev }
-              delete next[c.id]
-              return next
-            })
+            drafts.remove(c.id)
             if (channel?.id === c.id) setQuery('')
             void channels.refetch()
           }}
