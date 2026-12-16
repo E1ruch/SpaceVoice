@@ -23,7 +23,9 @@ test('панель звонка остаётся при переходе меж�
       body: `
       export const RoomEvent = {}, Track = {Source:{Microphone:'microphone'}}
       export class Room {
-        localParticipant = { identity: '4', name: 'Алексей', isMicrophoneEnabled: false, getTrackPublication() {} }
+        localParticipant = { identity: '4', name: 'Алексей', isMicrophoneEnabled: false,
+          getTrackPublication() { return {track: {mediaStreamTrack: {enabled:true}}} },
+          async setMicrophoneEnabled(enabled) { this.isMicrophoneEnabled = enabled } }
         remoteParticipants = new Map([['1', { identity: 'guest', name: 'Мария Константинопольская', isMicrophoneEnabled: true, isSpeaking: true }]])
         canPlaybackAudio = true
         on() { return this }
@@ -43,7 +45,7 @@ test('панель звонка остаётся при переходе меж�
   const panel = page.getByRole('region', { name: 'Голосовая комната' })
   await expect(panel.getByRole('status')).toHaveText('Подключено')
   await expect(
-    panel.getByRole('button', { name: 'Включить микрофон' }),
+    panel.getByRole('button', { name: 'Выключить микрофон' }),
   ).toBeVisible()
   const roster = page.getByRole('list', { name: 'Участники голосовой комнаты' })
   await expect(roster.getByRole('listitem')).toHaveCount(2)

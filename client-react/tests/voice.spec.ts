@@ -48,7 +48,6 @@ test('два браузера публикуют и получают аудио 
     }))
     for (const page of pages) {
       await expect(page.getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(2)
-      await page.getByRole('button', {name:'Включить микрофон'}).click()
       await expect(page.getByRole('button', {name:'Выключить микрофон'})).toBeVisible()
     }
     for (const page of pages) {
@@ -145,7 +144,6 @@ test('изменение приватного доступа отключает 
     await memberPage.goto('/')
     const preview = memberPage.getByRole('list', { name: 'Участники голосовой комнаты' })
     await expect(preview).toContainText('owner', { timeout: 8000 })
-    await expect(preview.getByLabel('Микрофон выключен')).toBeVisible()
     await memberPage.getByRole('button', { name: 'Тест приватного голоса', exact: true }).click()
     for (const page of [ownerPage, memberPage]) {
       await expect(page.getByRole('list', { name: 'Участники голосовой комнаты' }).getByRole('listitem')).toHaveCount(2)

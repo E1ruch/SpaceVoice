@@ -319,6 +319,7 @@ export function VoiceRoom({
       setPhase('connected')
       setPlayBlocked(!room.canPlaybackAudio)
       sync()
+      if (!latest.current.pushToTalk) requestMic(true)
     } catch (cause) {
       if (!current()) return
       dispose()

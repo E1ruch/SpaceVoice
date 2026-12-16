@@ -67,7 +67,7 @@ afterEach(() => {
   harness.track.mediaStreamTrack.enabled = true
 })
 
-test('starts listen-only, attaches audio once, preserves mic state on reconnect and detaches on leave', async () => {
+test('starts with the microphone on, attaches audio once, preserves mic state on reconnect and detaches on leave', async () => {
   const fetcher = vi.fn(async () =>
     Response.json({
       server_url: 'ws://localhost:7880',
@@ -81,7 +81,7 @@ test('starts listen-only, attaches audio once, preserves mic state on reconnect 
   expect(fetcher).toHaveBeenCalledTimes(1)
   expect(
     harness.room.localParticipant.setMicrophoneEnabled,
-  ).not.toHaveBeenCalled()
+  ).toHaveBeenCalledExactlyOnceWith(true)
   const audio = document.createElement('audio')
   const track = {
     kind: 'audio',
@@ -93,7 +93,6 @@ test('starts listen-only, attaches audio once, preserves mic state on reconnect 
     harness.handlers.get('TrackSubscribed')?.(track)
   })
   expect(track.attach).toHaveBeenCalledTimes(1)
-  fireEvent.click(screen.getByRole('button', { name: 'Включить микрофон' }))
   await screen.findByRole('button', { name: 'Выключить микрофон' })
   act(() => {
     harness.handlers.get('Reconnecting')?.()
@@ -178,9 +177,6 @@ test('permission failure keeps the room connected and the microphone muted', asy
     new DOMException('Denied', 'NotAllowedError'),
   )
   render(<VoiceRoom channel={channel} close={vi.fn()} />)
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Включить микрофон' }),
-  )
   await waitFor(() =>
     expect(screen.getByRole('alert').textContent).toMatch(
       'Микрофон недоступен',
@@ -203,7 +199,10 @@ test('sound control mutes existing and new tracks without enabling the microphon
     ),
   )
   render(<VoiceRoom channel={channel} close={vi.fn()} />)
-  await screen.findByText('Подключено')
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Выключить микрофон' }),
+  )
+  await waitFor(() => expect(harness.publication.mute).toHaveBeenCalledOnce())
   const attach = () => {
     const audio = document.createElement('audio')
     act(() =>
@@ -223,7 +222,7 @@ test('sound control mutes existing and new tracks without enabling the microphon
   expect(first.muted || next.muted).toBe(false)
   expect(
     harness.room.localParticipant.setMicrophoneEnabled,
-  ).not.toHaveBeenCalled()
+  ).toHaveBeenCalledExactlyOnceWith(true)
 })
 
 test('push-to-talk closes immediately when released during a pending unmute', async () => {
@@ -249,6 +248,7 @@ test('push-to-talk closes immediately when released during a pending unmute', as
     />,
   )
   await screen.findByText('Подключено')
+  expect(participant.setMicrophoneEnabled).not.toHaveBeenCalled()
   fireEvent.keyDown(window, { code: 'KeyV' })
   await waitFor(() =>
     expect(participant.setMicrophoneEnabled).toHaveBeenCalledOnce(),
