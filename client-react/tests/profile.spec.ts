@@ -25,9 +25,12 @@ test('настройки голоса сохраняются, проверка �
   await page.goto('/')
   const profile = page.getByRole('dialog', { name: 'Профиль' })
   await page.getByLabel('Профиль').click()
+  await page.getByText('Настройки', { exact: true }).click()
   await page.getByRole('button', { name: 'Голос и видео' }).click()
   await page.getByRole('button', { name: 'Голос', exact: true }).click()
-  await expect(profile.getByRole('heading', { name: 'Голос', exact: true })).toBeVisible()
+  await expect(
+    profile.getByRole('heading', { name: 'Голос', exact: true }),
+  ).toBeVisible()
   await expect(profile.getByRole('slider')).toHaveCount(2)
   await profile.locator('.deviceSelect button').first().click()
   await page.getByRole('option').nth(1).click({ timeout: 3000 })
@@ -60,6 +63,7 @@ test('настройки голоса сохраняются, проверка �
   await expect.poll(state).toBe('ended')
   await page.reload()
   await page.getByLabel('Профиль').click()
+  await page.getByText('Настройки', { exact: true }).click()
   await page.getByRole('button', { name: 'Голос и видео' }).click()
   await page.getByRole('button', { name: 'Голос', exact: true }).click()
   await expect(profile.getByRole('radio', { name: /Свой режим/ })).toBeChecked()
@@ -83,6 +87,7 @@ test('голос доступен без стекла и при запрете �
   })
   await page.goto('/')
   await page.getByLabel('Профиль').click()
+  await page.getByText('Настройки', { exact: true }).click()
   await page.getByRole('button', { name: 'Голос и видео' }).click()
   await page.getByRole('button', { name: 'Голос', exact: true }).click()
   const profile = page.getByRole('dialog', { name: 'Профиль' })
@@ -104,6 +109,7 @@ test('изменение имени и фото, отмена и возврат 
     .locator('header')
     .getByRole('button', { name: 'Профиль' })
   await account.click()
+  await page.getByText('Настройки', { exact: true }).click()
   const profile = page.getByRole('dialog', { name: 'Профиль' })
   const name = profile.getByRole('textbox', { name: 'Отображаемое имя' })
   const save = profile.getByRole('button', { name: 'Сохранить', exact: true })
@@ -136,6 +142,7 @@ test('изменение имени и фото, отмена и возврат 
   await page.reload()
   await expect(account.locator('img')).toBeVisible()
   await account.click()
+  await page.getByText('Настройки', { exact: true }).click()
   await expect(name).toHaveValue('Луна Белова')
   await profile.getByLabel('Удалить фото').click()
   await save.click()
@@ -168,18 +175,17 @@ test('профиль из PostgreSQL восстанавливается посл
       .locator('header')
       .getByRole('button', { name: 'Профиль' })
     await account.click()
+    await page.getByText('Настройки', { exact: true }).click()
     const profile = page.getByRole('dialog', { name: 'Профиль' })
     const image = await profile
       .locator('.avatar')
       .first()
       .screenshot({ type: 'jpeg' })
-    await profile
-      .getByLabel('Файл аватара')
-      .setInputFiles({
-        name: 'portrait.jpg',
-        mimeType: 'image/jpeg',
-        buffer: image,
-      })
+    await profile.getByLabel('Файл аватара').setInputFiles({
+      name: 'portrait.jpg',
+      mimeType: 'image/jpeg',
+      buffer: image,
+    })
     await profile
       .getByRole('textbox', { name: 'Отображаемое имя' })
       .fill('Луна Белова')

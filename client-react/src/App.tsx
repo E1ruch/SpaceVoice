@@ -32,7 +32,8 @@ import {
   useTemporaryPresence,
 } from './InviteLink'
 import { ServerSettings, serverSettings } from './ServerSettings'
-import { Header, Search, ServerMenu, useGlass } from './glass'
+import { HeaderActions } from './HeaderActions'
+import { Header, Search, ActionMenu, useGlass } from './glass'
 import { VoiceRoster, type VoicePerson } from './VoiceRoster'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -326,13 +327,12 @@ export function App({
           />
         </svg>
         <strong>SpaceVoice</strong>
-        <button
-          aria-label="Профиль"
-          title={user.display_name}
-          onClick={() => open('Профиль')}
-        >
-          <Avatar name={user.display_name} avatar={user.avatar} />
-        </button>
+        <HeaderActions
+          user={user}
+          glass={glass}
+          settings={() => open('Профиль')}
+          endSession={endSession}
+        />
       </header>
       {failure(spaces.error, () => spaces.refetch())}
       {!space ? (
@@ -401,7 +401,7 @@ export function App({
                 <div className="line top">
                   {actions.length > 0 ? (
                     <>
-                      <ServerMenu
+                      <ActionMenu
                         key={space.id}
                         glass={glass}
                         initial={false}
@@ -409,7 +409,7 @@ export function App({
                       >
                         <span title={space.name}>{space.name}</span>
                         {icon(ArrowDown01Icon)}
-                      </ServerMenu>
+                      </ActionMenu>
                       {access.invites &&
                         action(invite, UserAdd01Icon, () => open(invite))}
                     </>

@@ -123,6 +123,19 @@ func TestChatAcrossReplicas(t *testing.T) {
 	}
 	callJSON(t, native, second+"/v1/auth/login", http.MethodPost, memberLogin, nativeHeaders, http.StatusOK, &member)
 	nativeHeaders.Set("Authorization", "Bearer "+member.Token)
+	t.Run("Feedback", func(t *testing.T) {
+		endpoint := first + "/v1/feedback"
+		for _, kind := range []string{"bug", "suggestion"} {
+			callJSON(t, browser, endpoint, "POST", map[string]string{"kind": kind, "text": "  Проверка  "}, browserHeaders, 204, nil)
+		}
+		var count int
+		if err := pool.QueryRow(ctx, "SELECT count(DISTINCT kind) FROM feedback WHERE author_id=$1 AND body='Проверка'", account.ID).Scan(&count); err != nil || count != 2 {
+			t.Fatal(count, err)
+		}
+		for _, payload := range []map[string]string{{"kind": "bug", "text": "  "}, {"kind": "other", "text": "test"}, {"kind": "suggestion", "text": strings.Repeat("я", 2001)}} {
+			callJSON(t, browser, endpoint, "POST", payload, browserHeaders, 400, nil)
+		}
+	})
 
 	var group space
 	callJSON(t, browser, first+"/v1/spaces", http.MethodPost, map[string]string{"name": "Орбита"},

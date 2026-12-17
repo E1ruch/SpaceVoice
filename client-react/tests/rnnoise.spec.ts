@@ -31,6 +31,7 @@ async function openVoice(page: Page) {
   })
   await page.goto(process.env.SPACEVOICE_UI_URL || '/')
   await page.getByLabel('Профиль').click()
+  await page.getByText('Настройки', { exact: true }).click()
   await page.getByRole('button', { name: 'Голос и видео' }).click()
   await page.getByRole('button', { name: 'Голос', exact: true }).click()
 }

@@ -1,0 +1,157 @@
+.headerActions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 6px;
+}
+.feedbackIcon,
+.profileTrigger {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #c6c6ce;
+}
+.feedbackIcon.bug,
+.feedbackHeading.bug {
+  --highlight: #ff9288;
+}
+.feedbackIcon.suggestion,
+.feedbackHeading.suggestion {
+  --highlight: #ffda80;
+}
+.feedbackIcon:is(:hover, :focus-visible) {
+  color: var(--highlight);
+  background: color-mix(in srgb, var(--highlight) 11%, transparent);
+}
+.bug:is(:hover, :focus-visible) svg {
+  animation: bugWiggle 0.52s ease-in-out;
+}
+.suggestion:is(:hover, :focus-visible) svg {
+  animation: ideaGlow 0.6s ease-out;
+  filter: drop-shadow(0 0 5px #ffcd5666);
+}
+@keyframes bugWiggle {
+  25%,
+  65% {
+    transform: rotate(-16deg) translateY(-2px);
+  }
+  45%,
+  80% {
+    transform: rotate(14deg);
+  }
+}
+@keyframes ideaGlow {
+  35% {
+    transform: translateY(-3px) scale(1.16);
+    filter: drop-shadow(0 0 8px #ffce59);
+  }
+  70% {
+    transform: scale(0.94);
+  }
+}
+.accountDivider {
+  height: 24px;
+  width: 1px;
+  background: #ffffff30;
+  margin: 0 12px;
+}
+.headerActions .profileTrigger {
+  padding: 0;
+  width: 38px;
+  height: 38px;
+}
+.profileTrigger:hover,
+.profileTrigger[aria-expanded='true'] {
+  background: #ffffff24;
+}
+.accountMenu.popup {
+  width: 184px;
+}
+.accountMenu.solid {
+  top: 46px;
+  right: 0;
+  z-index: 12;
+}
+.accountMenu :is(button, [role='menuitem']):last-child {
+  color: #ff979a;
+}
+.headerNotice {
+  position: fixed;
+  top: 66px;
+  right: 20px;
+  z-index: 14;
+  background: #242427;
+  color: white;
+  border: 1px solid var(--sv-edge);
+  padding: 11px 18px;
+  border-radius: 24px;
+  box-shadow: 0 8px 26px #0006;
+}
+.feedbackHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.feedbackHeading svg {
+  color: var(--highlight);
+}
+.feedbackDialog {
+  width: min(448px, 95vw);
+  padding: 24px;
+  border-radius: 28px;
+}
+.feedbackDialog p {
+  margin: 10px 0 16px;
+}
+.feedbackField textarea {
+  width: 100%;
+  display: block;
+  min-height: 144px;
+  max-height: 40vh;
+  padding: 14px 16px;
+  border: 1px solid #ffffff20;
+  background: #ffffff0b;
+  border-radius: 18px;
+  font: inherit;
+  color: inherit;
+  field-sizing: fixed;
+}
+.feedbackField textarea:focus {
+  border-color: #86afff88;
+}
+.feedbackCount {
+  font-size: 12px;
+  opacity: 0.72;
+  text-align: right;
+  margin: 6px 6px 0;
+  font-variant-numeric: tabular-nums;
+}
+.feedbackCount[data-exceeded='true'] {
+  color: #ff979a;
+  opacity: 1;
+}
+.feedbackFooter {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+}
+.feedbackFooter button {
+  flex: 1;
+  background: #ffffff12;
+  border-radius: 24px;
+}
+.feedbackSubmit,
+.feedbackFooter .feedbackSubmit {
+  background: #0a84ff;
+  color: white;
+  font-weight: 600;
+  height: 48px;
+  border-radius: 24px;
+}
+.feedbackSubmit:enabled:hover {
+  background: #2c94ff;
+}

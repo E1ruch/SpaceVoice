@@ -15,7 +15,7 @@ import { GlassButton } from '@/components/liquid-glass'
 import { GlassSelect } from '@/components/liquid-glass/glass-select'
 import { RangeSlider } from '@/components/liquid-glass/controls/RangeSlider'
 import { Switch } from '@/components/liquid-glass/controls/Switch'
-import { api, ApiError, explain, type User } from './api'
+import { logoutUser, explain, type User } from './api'
 import { GlassAccordionBasic } from './components/glass-accordion-basic'
 import { GlassTabsBasic } from './components/glass-tabs-basic'
 import { MicrophonePath } from './microphone'
@@ -240,14 +240,10 @@ export function Profile({
   async function logout() {
     setBusy(true)
     try {
-      await api('auth/logout', {})
-      endSession()
+      await logoutUser(endSession)
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'invalid_session') endSession()
-      else {
-        setError(explain(e))
-        setBusy(false)
-      }
+      setError(explain(e))
+      setBusy(false)
     }
   }
   function device(input: boolean) {

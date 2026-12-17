@@ -53,7 +53,7 @@ test('Регистрация, вход, первый сервер с логот�
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([96, 96])
   await expect(page.locator('dialog')).toHaveCount(0, { timeout: 10000 })
   await page.getByLabel('Профиль').click()
-  await page.getByText('Выйти', { exact: true }).click()
+  await page.getByText('Выход', { exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Войти', exact: true }),
   ).toBeVisible()

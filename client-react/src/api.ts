@@ -103,6 +103,7 @@ const errors: Record<string, string> = {
   invalid_file: 'Не удалось прочитать файл. Проверьте имя и размер.',
   message_not_found: 'Сообщение удалено или недоступно.',
   invalid_reaction: 'Эта реакция недоступна.',
+  invalid_feedback: 'Введите текст до 2000 символов.',
   invalid_message: 'Введите сообщение длиной до 2000 символов.',
   body_too_large: 'Слишком большой объём данных.',
 }
@@ -163,4 +164,14 @@ export function explain(error: unknown) {
   return error instanceof ApiError
     ? error.message
     : 'Не удалось связаться с сервером. Проверьте соединение.'
+}
+
+export async function logoutUser(endSession: () => void) {
+  try {
+    await api('auth/logout', {})
+  } catch (error) {
+    if (!(error instanceof ApiError && error.code === 'invalid_session'))
+      throw error
+  }
+  endSession()
 }

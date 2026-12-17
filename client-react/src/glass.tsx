@@ -107,17 +107,27 @@ export function Search({
 }
 
 type Action = { label: string; icon: ReactNode; run?: () => void }
-export function ServerMenu({
+export function ActionMenu({
+  profileName,
   glass,
   children,
   actions,
-  initial,
+  initial = false,
 }: {
   glass: boolean
   children: ReactNode
   actions: Action[]
-  initial: boolean
+  initial?: boolean
+  profileName?: string
 }) {
+  const trigger = profileName
+    ? {
+        className: 'profileTrigger',
+        'aria-label': 'Профиль',
+        title: profileName,
+      }
+    : { className: 'server' }
+  const popupClass = profileName ? 'popup accountMenu' : 'popup'
   const [open, setOpen] = useState(initial)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -131,10 +141,13 @@ export function ServerMenu({
   if (glass)
     return (
       <GlassDropdownMenu open={open} onOpenChange={setOpen} tempo="quick">
-        <GlassDropdownMenuTrigger className="server">
+        <GlassDropdownMenuTrigger {...trigger}>
           {children}
         </GlassDropdownMenuTrigger>
-        <GlassDropdownMenuContent align="start" className="popup">
+        <GlassDropdownMenuContent
+          align={profileName ? 'end' : 'start'}
+          className={popupClass}
+        >
           {actions.map((a) => (
             <GlassDropdownMenuItem
               key={a.label}
@@ -162,15 +175,11 @@ export function ServerMenu({
         }
       }}
     >
-      <button
-        className="server"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
+      <button {...trigger} aria-expanded={open} onClick={() => setOpen(!open)}>
         {children}
       </button>
       {open && (
-        <div className="popup solid">
+        <div className={popupClass + ' solid'}>
           {actions.map((a) => (
             <button
               key={a.label}
