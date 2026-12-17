@@ -33,7 +33,8 @@ import {
 } from './InviteLink'
 import { ServerSettings, serverSettings } from './ServerSettings'
 import { HeaderActions } from './HeaderActions'
-import { Header, Search, ActionMenu, useGlass } from './glass'
+import type { ChannelOnline } from './history'
+import { ChannelTools, Search, ActionMenu, useGlass } from './glass'
 import { VoiceRoster, type VoicePerson } from './VoiceRoster'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -114,6 +115,7 @@ export function App({
   const preferences = useVoicePreferences(user.id)
   const [voiceSpace, setVoiceSpace] = useState<string>()
   const [voiceChannel, setVoiceChannel] = useState<Channel>()
+  const [online, setOnline] = useState<ChannelOnline>()
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
@@ -205,7 +207,9 @@ export function App({
     setSearch(false)
     setQuery('')
     requestAnimationFrame(() =>
-      searchButton.current?.querySelector('button')?.focus(),
+      searchButton.current
+        ?.querySelector<HTMLButtonElement>('button[aria-label="Поиск"]')
+        ?.focus(),
     )
   }
   const actions = [
@@ -427,53 +431,82 @@ export function App({
             <div ref={setVoiceDock} />
           </div>
           <main>
-            <Header glass={glass}>
+            <div className="bar">
               {action(
                 'Навигация',
                 Menu01Icon,
                 () => setNavigation(true),
                 'mobile',
               )}
-              <h1>
-                {channel && icon(channel.private ? LockKeyIcon : HashtagIcon)}
-                <span>{channel?.name ?? space.name}</span>
-              </h1>
-              {action(
-                'Уведомления',
-                Notification02Icon,
-                () => open('Уведомления'),
-                'secondary',
-              )}
-              {action(
-                'Закреплённые сообщения',
-                PinIcon,
-                () => open('Закреплённые сообщения'),
-                'secondary',
-              )}
-              {action(
-                'Участники',
-                UserGroupIcon,
-                () => setMembers(!members),
-                members ? 'active' : '',
-              )}
-              {channel && (
-                <div ref={searchButton} className="search">
-                  {search ? (
-                    <>
-                      <Search glass={glass} value={query} change={setQuery} />
-                      {action('Закрыть поиск', Cancel01Icon, closeSearch)}
-                    </>
-                  ) : (
-                    action('Поиск', Search01Icon, () => {
-                      setSearch(true)
-                      requestAnimationFrame(() =>
-                        searchButton.current?.querySelector('input')?.focus(),
-                      )
-                    })
-                  )}
-                </div>
-              )}
-            </Header>
+              <div className="channelIdentity">
+                <h1>
+                  {channel &&
+                    icon(channel.private ? LockKeyIcon : HashtagIcon, 22)}
+                  <span>{channel?.name ?? space.name}</span>
+                </h1>
+                {channel && (
+                  <div
+                    className="channelOnline"
+                    data-live={online?.id === channel.id}
+                    title="Участники, у которых открыт этот канал"
+                  >
+                    {online?.id === channel.id
+                      ? online.count + ' в сети'
+                      : '— в сети'}
+                  </div>
+                )}
+              </div>
+              <div className="search" ref={searchButton}>
+                {channel && search && (
+                  <Search glass={glass} value={query} change={setQuery} />
+                )}
+                <ChannelTools
+                  glass={glass}
+                  tools={[
+                    {
+                      label: 'Уведомления',
+                      icon: icon(Notification02Icon),
+                      run: () => open('Уведомления'),
+                      secondary: true,
+                    },
+                    {
+                      label: 'Закреплённые сообщения',
+                      icon: icon(PinIcon),
+                      run: () => open('Закреплённые сообщения'),
+                      secondary: true,
+                    },
+                    {
+                      label: 'Участники',
+                      icon: icon(UserGroupIcon),
+                      run: () => setMembers(!members),
+                      pressed: members,
+                    },
+                    ...(channel
+                      ? [
+                          search
+                            ? {
+                                label: 'Закрыть поиск',
+                                icon: icon(Cancel01Icon),
+                                run: closeSearch,
+                              }
+                            : {
+                                label: 'Поиск',
+                                icon: icon(Search01Icon),
+                                run: () => {
+                                  setSearch(true)
+                                  requestAnimationFrame(() =>
+                                    searchButton.current
+                                      ?.querySelector('input')
+                                      ?.focus(),
+                                  )
+                                },
+                              },
+                        ]
+                      : []),
+                  ]}
+                />
+              </div>
+            </div>
             {voiceChannel && (
               <Suspense
                 fallback={<div role="status">Загрузка голосовой комнаты…</div>}
@@ -505,6 +538,7 @@ export function App({
             )}
             {channel ? (
               <Chat
+                onOnline={setOnline}
                 channels={channels.data ?? []}
                 glass={glass}
                 key={channel.id}

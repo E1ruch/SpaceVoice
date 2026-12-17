@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { GlassCard } from '@/components/liquid-glass'
+import {
+  GlassButtonGroup,
+  GlassButtonGroupItem,
+} from '@/components/liquid-glass'
 import { GlassInput } from '@/components/liquid-glass/glass-input'
 import {
   GlassDropdownMenu,
@@ -51,19 +54,54 @@ export function useGlass() {
   }
 }
 
-export function Header({
+type Tool = {
+  label: string
+  icon: ReactNode
+  run: () => void
+  secondary?: boolean
+  pressed?: boolean
+}
+export function ChannelTools({
   glass,
-  children,
+  tools,
 }: {
   glass: boolean
-  children: ReactNode
+  tools: Tool[]
 }) {
+  const buttons = tools.map(({ label, icon, run, secondary, pressed }) => {
+    const props = {
+      'aria-label': label,
+      title: label,
+      onClick: run,
+      'aria-pressed': pressed,
+      className: secondary ? 'secondary' : '',
+    }
+    return glass ? (
+      <GlassButtonGroupItem key={label} {...props}>
+        {icon}
+      </GlassButtonGroupItem>
+    ) : (
+      <button key={label} {...props}>
+        {icon}
+      </button>
+    )
+  })
   return glass ? (
-    <GlassCard className="bar rounded-[20px]" tint={0.78}>
-      {children}
-    </GlassCard>
+    <GlassButtonGroup
+      aria-label="Инструменты канала"
+      className="channelToolsBar bg-neutral-800 text-white"
+      size="lg"
+    >
+      {buttons}
+    </GlassButtonGroup>
   ) : (
-    <div className="bar">{children}</div>
+    <div
+      role="group"
+      aria-label="Инструменты канала"
+      className="channelToolsBar"
+    >
+      {buttons}
+    </div>
   )
 }
 

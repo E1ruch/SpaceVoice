@@ -76,3 +76,47 @@ for (const glass of [true, false]) {
     },
   )
 }
+
+test('Шапка канала показывает только присутствие текущего канала и сохраняет поиск', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockApi(page, undefined, (socket, id) => {
+    socket.send(JSON.stringify({ type: 'subscribed', channel_id: id }))
+    socket.send(
+      JSON.stringify({
+        type: 'channel.presence',
+        channel_id: id,
+        online: id === '0' ? 5 : 2,
+      }),
+    )
+    socket.send(
+      JSON.stringify({
+        type: 'channel.presence',
+        channel_id: 'other',
+        online: 99,
+      }),
+    )
+  })
+  await page.goto('/')
+  const bar = page.locator('.bar')
+  await expect(bar.getByText('5 в сети')).toBeVisible()
+  const tools = bar.getByLabel('Инструменты канала')
+  await expect(tools.getByRole('button')).toHaveCount(4)
+  await expect(page.getByText('Подключение…')).toHaveCount(0)
+  await expect(page.locator('.message')).toHaveCount(7)
+  await page.screenshot({
+    path: info.outputPath('channel.png'),
+    animations: 'disabled',
+    clip: { x: 330, y: 60, width: 1110, height: 150 },
+  })
+  const search = tools.getByRole('button', { name: 'Поиск', exact: true })
+  await search.click()
+  await expect(bar.getByLabel('Поиск в канале')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(search).toBeFocused()
+  await page.getByRole('button', { name: 'новости', exact: true }).click()
+  await expect(bar.getByText('2 в сети')).toBeVisible()
+  await page.context().setOffline(true)
+  await expect(bar.getByText('2 в сети')).toHaveCount(0)
+})

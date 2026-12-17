@@ -190,6 +190,46 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if len(people) != 2 || people[0]["email"] != nil || people[1]["email"] != nil {
 		t.Fatalf("unexpected member response: %+v", people)
 	}
+	t.Run("ChannelPresence", func(t *testing.T) {
+		connect := func(server string, headers http.Header) *websocket.Conn {
+			t.Helper()
+			ws, _, err := websocket.Dial(ctx, strings.Replace(server, "http://", "ws://", 1)+"/v1/events", &websocket.DialOptions{HTTPHeader: headers})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { ws.CloseNow() })
+			if err := wsjson.Write(ctx, ws, map[string]any{"type": "subscribe", "channel_id": textID, "presence": true}); err != nil {
+				t.Fatal(err)
+			}
+			if got := takeEvent(t, ctx, ws); got.Type != "subscribed" {
+				t.Fatal(got)
+			}
+			return ws
+		}
+		watch := connect(first, nativeHeaders)
+		connect(second, nativeHeaders)
+		owner := browserHeaders.Clone()
+		req, _ := http.NewRequest("GET", first, nil)
+		for _, cookie := range jar.Cookies(req.URL) {
+			owner.Add("Cookie", cookie.String())
+		}
+		another := connect(second, owner)
+		wait := func(want int) {
+			t.Helper()
+			for {
+				got := takeEvent(t, ctx, watch)
+				if got.Type != "channel.presence" || got.ChannelID != textID || got.Online > 2 {
+					t.Fatal(got)
+				}
+				if got.Online == want {
+					return
+				}
+			}
+		}
+		wait(2)
+		another.CloseNow()
+		wait(1)
+	})
 	// The profile belongs to the session user, and is shared across replicas.
 	me := first + "/v1/me"
 	for _, bad := range []map[string]any{

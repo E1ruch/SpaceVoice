@@ -1,7 +1,7 @@
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { Bubble, MessageControls, MessageDialog } from './MessageActions'
 import { MessageInput } from './glass-input-basic'
-import { useHistory } from './history'
+import { useHistory, type ChannelOnline } from './history'
 import {
   memo,
   useLayoutEffect,
@@ -185,6 +185,7 @@ const MessageRows = memo(function MessageRows({
 })
 
 type Props = {
+  onOnline: (value: ChannelOnline | undefined) => void
   channels: Channel[]
   glass: boolean
   user: User
@@ -196,6 +197,7 @@ type Props = {
   endSession: () => void
 }
 export function Chat({
+  onOnline,
   channels,
   glass,
   user,
@@ -226,7 +228,7 @@ export function Chat({
     receive,
     path,
     retry: retryConnection,
-  } = useHistory(user.id, channel, endSession)
+  } = useHistory(user.id, channel, endSession, onOnline)
   const messages = history.data?.messages
   const items = useMemo(
     () => filterMessages(messages ?? [], query),

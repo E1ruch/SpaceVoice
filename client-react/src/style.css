@@ -273,23 +273,76 @@ main {
   padding: 16px 20px 20px;
 }
 .bar {
-  height: 56px;
+  min-height: 52px;
   flex: none;
-  gap: 4px;
-  padding: 0 18px;
-  border-radius: 20px;
-  background: var(--sv-solid);
-  border: 1px solid var(--sv-edge);
-  position: relative;
-  isolation: isolate;
+  gap: 12px;
+  padding: 0 2px;
 }
-.glass .bar {
-  background:
-    linear-gradient(165deg, #ffffff0d, transparent 58%), var(--sv-glass);
-  box-shadow:
-    inset 0 1px #ffffff16,
-    0 6px 16px #0003;
+.channelIdentity {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
+.channelIdentity h1 {
+  font-size: 20px;
+  line-height: 26px;
+  letter-spacing: -0.35px;
+  gap: 7px;
+}
+.channelOnline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 3px;
+  color: #b6b6bf;
+  font-size: 13px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.channelOnline::before {
+  content: '';
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: #808089;
+  transition: background 0.2s;
+}
+.channelOnline[data-live='true']::before {
+  background: #46dbac;
+  box-shadow: 0 0 8px #46dbac40;
+}
+.channelToolsBar {
+  display: inline-flex;
+  gap: 2px;
+  border-radius: 24px;
+  padding: 4px 7px;
+  flex: none;
+}
+.flat .channelToolsBar {
+  background: #232326;
+  box-shadow: inset 0 1px #ffffff0f;
+}
+.channelToolsBar button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+  color: #d3d3dc;
+}
+.channelToolsBar button svg {
+  width: 20px;
+  height: 20px;
+}
+.channelToolsBar button:hover,
+.channelToolsBar button[aria-pressed='true'] {
+  background: #ffffff10;
+  color: white;
+}
+
 h1 {
   gap: 9px;
   font-size: 18px;
@@ -305,7 +358,7 @@ dialog p {
   color: var(--sv-secondary);
 }
 .search {
-  gap: 4px;
+  gap: 10px;
 }
 .field {
   height: 36px !important;
@@ -334,6 +387,7 @@ dialog p {
 }
 main:has(> .composer) {
   background:
+    linear-gradient(#101012bd, #10101280 55px, transparent 112px),
     url('/orbits.svg'),
     radial-gradient(ellipse at 0% 100%, #19191b, transparent 75%),
     radial-gradient(ellipse at 100% 0%, #1c1c1f, transparent 72%), #0b0b0d;
@@ -628,12 +682,10 @@ form:where(.standardForm) input {
   }
 }
 @media (max-width: 960px) {
-  .secondary {
+  .channelToolsBar button.secondary {
     display: none;
   }
-  .bar {
-    padding: 0 10px;
-  }
+
   .field {
     width: min(300px, 22vw);
   }
@@ -679,7 +731,7 @@ form:where(.standardForm) input {
   .field {
     width: min(300px, 37vw);
   }
-  h1 {
+  .channelIdentity h1 {
     font-size: 16px;
     gap: 4px;
   }

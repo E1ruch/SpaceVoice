@@ -99,7 +99,9 @@ export function merge(
 
 type Status =
   'connecting' | 'syncing' | 'live' | 'retrying' | 'offline' | 'denied'
+export type ChannelOnline = { id: string; count: number }
 type EventData = {
+  online?: number
   type: string
   channel_id?: string
   message?: Message
@@ -110,6 +112,7 @@ export function useHistory(
   userId: string,
   channel: Channel,
   endSession: () => void,
+  onOnline: (value: ChannelOnline | undefined) => void,
 ) {
   const { id, space_id } = channel
   const client = useQueryClient()
@@ -150,6 +153,7 @@ export function useHistory(
     let socket: WebSocket | undefined
     let controller: AbortController | undefined
     function disconnect() {
+      onOnline(undefined)
       window.clearTimeout(retry)
       window.clearTimeout(deadline)
       controller?.abort()
@@ -265,7 +269,9 @@ export function useHistory(
       }
       deadline = window.setTimeout(reconnect, 10000)
       ws.onopen = () =>
-        ws.send(JSON.stringify({ type: 'subscribe', channel_id: id }))
+        ws.send(
+          JSON.stringify({ type: 'subscribe', channel_id: id, presence: true }),
+        )
       ws.onclose = ws.onerror = reconnect
       ws.onmessage = (e) => {
         let event: EventData
@@ -280,7 +286,15 @@ export function useHistory(
           return
         }
         if (event.channel_id !== id) return
-        if (event.type === 'subscribed' && !subscribed) {
+        if (
+          subscribed &&
+          event.type === 'channel.presence' &&
+          typeof event.online === 'number' &&
+          Number.isSafeInteger(event.online) &&
+          event.online > 0
+        ) {
+          onOnline({ id, count: event.online })
+        } else if (event.type === 'subscribed' && !subscribed) {
           subscribed = true
           window.clearTimeout(deadline)
           void sync(true)
@@ -317,6 +331,7 @@ export function useHistory(
     space_id,
     initial.isSuccess,
     endSession,
+    onOnline,
     attempt,
     denied,
   ])

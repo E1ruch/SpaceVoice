@@ -16,6 +16,7 @@ import (
 )
 
 type event struct {
+	Online    int      `json:"online,omitempty"`
 	Type      string   `json:"type"`
 	ChannelID string   `json:"channel_id,omitempty"`
 	Message   *message `json:"message,omitempty"`
@@ -23,10 +24,13 @@ type event struct {
 }
 
 type subscriber struct {
-	sessionID string
-	channelID string // guarded by eventHub.mu
-	cancel    context.CancelFunc
-	out       chan event
+	userID      string
+	wantsOnline bool
+	lastOnline  int // guarded by eventHub.mu
+	sessionID   string
+	channelID   string // guarded by eventHub.mu
+	cancel      context.CancelFunc
+	out         chan event
 }
 
 type eventHub struct {
@@ -103,7 +107,7 @@ func (h *eventHub) accessVersion() uint64 {
 	return h.permissionsVersion
 }
 
-func (h *eventHub) subscribe(client *subscriber, id string, version uint64) bool {
+func (h *eventHub) subscribe(client *subscriber, id string, version uint64, presence bool) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// Recheck if a permissions change raced the database lookup.
@@ -115,6 +119,8 @@ func (h *eventHub) subscribe(client *subscriber, id string, version uint64) bool
 		h.byChannel[id] = make(map[*subscriber]struct{})
 	}
 	client.channelID = id
+	client.lastOnline = 0
+	client.wantsOnline = presence
 	h.byChannel[id][client] = struct{}{}
 	offer(client, event{Type: "subscribed", ChannelID: id})
 	return true
@@ -175,7 +181,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithDeadline(r.Context(), current.ExpiresAt)
 	defer cancel()
-	client := &subscriber{sessionID: current.ID, cancel: cancel, out: make(chan event, 32)}
+	client := &subscriber{userID: current.User.ID, sessionID: current.ID, cancel: cancel, out: make(chan event, 32)}
 	if !s.hub.add(client) {
 		fail(w, http.StatusServiceUnavailable, "events_busy")
 		return
@@ -222,6 +228,7 @@ func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *s
 	var count int
 	for {
 		var request struct {
+			Presence  bool   `json:"presence,omitempty"`
 			Type      string `json:"type"`
 			ChannelID string `json:"channel_id"`
 		}
@@ -244,7 +251,7 @@ func (s *Server) readEvents(ctx context.Context, conn *websocket.Conn, client *s
 		for {
 			version := s.hub.accessVersion()
 			err = s.canAccessChannel(check, request.ChannelID, userID, "text")
-			if err != nil || s.hub.subscribe(client, request.ChannelID, version) {
+			if err != nil || s.hub.subscribe(client, request.ChannelID, version, request.Presence) {
 				break
 			}
 		}
@@ -339,6 +346,7 @@ func (s *Server) listen(ctx context.Context, config *pgx.ConnConfig) error {
 	q := newDeliveryQueue(workers, &s.hub, s.loadEvent)
 	q.wg.Go(func() { s.pruneLimits(workers) })
 	q.wg.Go(func() { s.pruneGuests(workers) })
+	q.wg.Go(func() { s.trackChatPresence(workers) })
 	defer func() {
 		s.hub.setReady(false)
 		stop()
