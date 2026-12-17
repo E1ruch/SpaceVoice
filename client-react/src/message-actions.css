@@ -1,0 +1,191 @@
+.bubble {
+  position: relative;
+}
+.bubble:focus-visible {
+  outline: 2px solid #90abff;
+  outline-offset: 2px;
+}
+.bubble.removed {
+  background: #242428;
+  color: #b1b1b9;
+  font-size: 14px;
+  font-style: italic;
+}
+.messageTools {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  z-index: 4;
+  width: max-content;
+  padding-bottom: 5px;
+  animation: showTools 0.16s ease-out;
+}
+.mine .messageTools {
+  left: auto;
+  right: 0;
+}
+.messageTools.below {
+  top: 100%;
+  bottom: auto;
+  padding: 5px 0 0;
+}
+.messageTools [role='toolbar'],
+.emojiGrid {
+  background: #28282e;
+  box-shadow:
+    0 6px 20px #0006,
+    inset 0 0 0 1px #ffffff18;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+.messageTools [role='toolbar'] button,
+.emojiGrid button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border-radius: 16px;
+}
+.messageTools button:hover,
+.emojiGrid button[aria-pressed='true'] {
+  background: #ffffff1a;
+  color: white;
+}
+.messageTools button[aria-label='Удалить'] {
+  color: #ff858b;
+}
+.emojiGrid {
+  display: grid;
+  grid-template-columns: repeat(6, 36px);
+  padding: 7px;
+  gap: 2px;
+  font-size: 20px;
+}
+.emojiGrid button:hover {
+  transform: scale(1.15);
+}
+@keyframes showTools {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+.reactionCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+.reactionCounts button {
+  background: #0003;
+  border-radius: 16px;
+  font-size: 13px;
+  padding: 3px 9px;
+}
+.reactionCounts button[aria-pressed='true'] {
+  background: #ffffff25;
+  box-shadow: inset 0 0 0 1px #ffffff70;
+}
+.messageDialog {
+  width: min(430px, 94vw);
+  border-radius: 26px;
+}
+.messageDialog h2 {
+  font-size: 19px;
+  font-weight: 650;
+  margin-bottom: 16px;
+}
+.messageDialog textarea,
+.messageDialog blockquote,
+.quote,
+.replyDraft {
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: #ffffff0d;
+  overflow-wrap: anywhere;
+}
+.messageDialog textarea {
+  width: 100%;
+  max-height: 40vh;
+}
+.messageDialog blockquote,
+.quote,
+.replyDraft {
+  border-left: 3px solid #90b4ff;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 120px;
+  margin-bottom: 12px;
+}
+.messageConfirm {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.forwardTargets {
+  max-height: 35vh;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+}
+.forwardTargets button {
+  padding: 9px 14px;
+  text-align: left;
+  border-radius: 12px;
+}
+.forwardTargets button:hover {
+  background: #ffffff0c;
+}
+.forwardTargets button[aria-pressed='true'] {
+  background: #325dd266;
+}
+.quote,
+.replyDraft {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+  overflow: hidden;
+  font-size: 13px;
+  margin: 4px 0;
+  background: #0003;
+  padding: 6px 10px;
+}
+.quote span,
+.replyDraft span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.replyDraft {
+  position: relative;
+  padding-right: 42px;
+  background: #242427;
+  margin-bottom: 10px;
+  flex: none;
+}
+.replyDraft button {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  padding: 5px;
+}
+.forwarded {
+  font-size: 12px;
+  opacity: 0.85;
+  font-style: italic;
+}
+.messageNotice {
+  position: absolute;
+  bottom: 90px;
+  align-self: center;
+  z-index: 5;
+  border-radius: 24px;
+  padding: 8px 18px;
+  background: #34343b;
+  box-shadow: 0 4px 16px #0005;
+}

@@ -90,3 +90,23 @@ test('Запоздалый дубль не сдвигает границу пр�
   expect(complete.earlier).toBe(false)
   expect(complete.through).toBe(300)
 })
+
+test('Правка и удаление обновляют цитаты, запоздалый ответ не возвращает текст', () => {
+  const source = { ...messages[0], seq: 1, revision: 1 }
+  const reply = {
+    ...messages[1],
+    seq: 2,
+    revision: 1,
+    reply_to: source.id,
+    quote: { author_id: 'b', text: source.text, revision: 1 },
+  }
+  const edited = { ...source, text: 'правка', revision: 2 }
+  const updated = merge(initialHistory([source, reply]), 'a', [edited])
+  expect(updated.messages[1].quote?.text).toBe('правка')
+  const removed = merge(updated, 'a', [
+    { ...edited, text: '', deleted: true, revision: 3 },
+  ])
+  expect(removed.messages[1].quote?.deleted).toBe(true)
+  expect(merge(removed, 'a', [edited, reply])).toBe(removed)
+  expect(removed.through).toBe(2)
+})

@@ -299,3 +299,162 @@ test('Ошибка отправки сохраняется с черновико
   await expect(input(page)).toBeEditable()
   await expect(page.getByRole('alert')).toContainText('Не удалось связаться')
 })
+
+test('Файл без подписи, ограничение размера и стороны сообщений', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.route('**/v1/channels/0/messages', async (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    expect(route.request().headers()['content-type']).toContain(
+      'multipart/form-data',
+    )
+    expect(route.request().postDataBuffer()?.toString()).toContain(
+      'example.data',
+    )
+    await route.fulfill({
+      status: 201,
+      json: {
+        ...message(7, '0', ''),
+        file_name: 'example.data',
+        file_size: 12,
+      },
+    })
+  })
+  await page.goto('/')
+  await expect(page.locator('.mine')).toHaveCount(1)
+  const file = page.locator('.composer input[type=file]')
+  await file.setInputFiles({
+    name: 'large.bin',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(20 * 1024 * 1024 + 1),
+  })
+  await expect(page.getByRole('alert')).toContainText('20 МБ')
+  await expect(page.getByLabel('Отправить', { exact: true })).toBeDisabled()
+  await file.setInputFiles({
+    name: 'example.data',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.alloc(12),
+  })
+  await page.getByLabel('Отправить', { exact: true }).click()
+  await expect(page.locator('.mine a')).toHaveAttribute(
+    'href',
+    '/v1/messages/0-7/file',
+  )
+  await expect(page.locator('.selectedFile')).toHaveCount(0)
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await expect(page.locator('.mine a')).toBeInViewport()
+    await expect(page.locator('.composer')).toBeInViewport({ ratio: 1 })
+    const incoming = await page.locator('.bubble').first().boundingBox()
+    const outgoing = await page.locator('.mine .bubble').last().boundingBox()
+    expect(incoming!.x).toBeLessThan(outgoing!.x)
+    expect(outgoing!.x + outgoing!.width).toBeLessThanOrEqual(width)
+  }
+})
+
+test('Поле чата без белой рамки, перенос строки и всплывающая ошибка', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockApi(page)
+  await page.goto('/')
+  const field = input(page)
+  await field.click()
+  await expect(field).toHaveCSS('outline-style', 'none')
+  await expect(page.locator('.composer')).toHaveCSS('outline-style', 'none')
+  await field.fill('Первая')
+  await field.press('Shift+Enter')
+  await field.pressSequentially('Вторая')
+  await expect(field).toHaveValue('Первая\nВторая')
+  await field.fill('Привет')
+  await page.route('**/v1/channels/0/messages', (route) => route.abort())
+  await field.press('Enter')
+  const pill = page.locator('.composerError [aria-hidden=true] > span')
+  await expect(pill).toBeInViewport({ ratio: 1 })
+  await expect(pill).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: info.outputPath('error.png') })
+  await expect(pill).toHaveCount(0)
+  await expect(field).toHaveValue('Привет')
+})
+
+test('Действия с сообщением при наведении', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockApi(page)
+  let revision = 1
+  let body = 'Мой текст'
+  let replyTo = '',
+    forward = ''
+  await page.route('**/v1/messages/5**', (route) => {
+    const req = route.request()
+    if (req.method() === 'PATCH') body = req.postDataJSON().text
+    return route.fulfill({
+      json: {
+        ...message(5, '0', body),
+        id: '5',
+        revision: ++revision,
+        edited: req.method() === 'PATCH',
+        deleted: req.method() === 'DELETE',
+        reactions:
+          req.method() === 'PUT' ? { '4': req.postDataJSON().emoji } : {},
+      },
+    })
+  })
+  await page.route('**/v1/channels/*/messages', (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    const payload = route.request().postDataJSON()
+    if (payload.forward_id) forward = payload.forward_id
+    if (payload.reply_to) replyTo = payload.reply_to
+    return route.fulfill({
+      json: message(7, forward ? '1' : '0', payload.text),
+    })
+  })
+  await page.goto('/')
+  const mine = page.locator('.mine .bubble').first()
+  const other = page.locator('[data-seq="6"] .bubble')
+  const click = (name: string) =>
+    page.getByRole('button', { name, exact: true }).click({ timeout: 4000 })
+  await other.hover()
+  await expect(
+    page.getByRole('button', { name: 'Удалить', exact: true }),
+  ).toHaveCount(0)
+  await click('Ответить')
+  await expect(page.locator('.replyDraft')).toContainText('Денис')
+  await input(page).fill('Мой ответ')
+  await input(page).press('Enter')
+  await expect.poll(() => replyTo).toBe('6')
+  await mine.hover()
+  await page
+    .getByRole('button', { name: 'Добавить реакцию' })
+    .hover({ timeout: 4000 })
+  await expect(page.locator('header')).toBeInViewport({ratio:1})
+  await expect(page.locator('.messageTools')).toHaveCSS('opacity','1')
+  await page.screenshot({ path: info.outputPath('actions.png') })
+  await click('Добавить реакцию')
+  await page
+    .getByRole('button', { name: 'Реакция 🔥' })
+    .hover({ timeout: 4000 })
+  await page.screenshot({ path: info.outputPath('emojis.png') })
+  await click('Реакция 🔥')
+  await expect(mine).toContainText('🔥 1')
+  await mine.hover()
+  await click('Изменить')
+  await page.getByLabel('Текст сообщения').fill('Изменённый текст')
+  await click('Сохранить')
+  await expect(mine).toContainText('Изменённый текст')
+  await mine.hover()
+  await click('Переслать')
+  await click('# новости')
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Переслать' })
+    .click()
+  await expect.poll(() => forward).toBe('5')
+  await mine.hover()
+  await click('Удалить')
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Удалить' })
+    .click()
+  await expect(mine).toHaveText('Сообщение удалено')
+})

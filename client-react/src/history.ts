@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, explain, type Channel, type Message } from './api'
 
@@ -48,21 +48,46 @@ export function merge(
           through: history.through + incoming.length,
         }
   }
-  if (
-    !older &&
-    incoming.every(
-      (item) => item.channel_id !== channel || item.seq <= history.through,
-    )
-  )
-    return history
   const bySeq = new Map(history.messages.map((m) => [m.seq, m]))
+  let changed = false
+  const updates = new Map<string, Message>()
   for (const message of incoming) {
-    if (
-      message.channel_id === channel &&
-      (older || message.seq > history.through)
-    )
+    if (message.channel_id !== channel) continue
+    const old = bySeq.get(message.seq)
+    if ((message.revision ?? 0) > 1) updates.set(message.id, message)
+    if (!old && !older && message.seq <= history.through) continue
+    if (!old || (message.revision ?? 0) > (old.revision ?? 0)) {
       bySeq.set(message.seq, message)
+      changed = true
+    } else if (
+      message.quote &&
+      message.quote.revision > (old.quote?.revision ?? 0) &&
+      !old.deleted
+    ) {
+      bySeq.set(message.seq, { ...old, quote: message.quote })
+      changed = true
+    }
   }
+  // An edit can affect replies even when the quoted message predates the loaded page.
+  if (updates.size)
+    for (const m of bySeq.values()) {
+      const source = m.reply_to && updates.get(m.reply_to)
+      if (source && source.revision! > (m.quote?.revision ?? 0)) {
+        bySeq.set(m.seq, {
+          ...m,
+          quote: {
+            author_id: source.author_id,
+            text: Array.from(source.text || source.file_name || '')
+              .slice(0, 160)
+              .join(''),
+            deleted: source.deleted,
+            revision: source.revision!,
+          },
+        })
+        changed = true
+      }
+    }
+  if (!changed && !older) return history
   let through = history.through
   while (bySeq.has(through + 1)) through++
   const messages = [...bySeq.values()].sort((a, b) => a.seq - b.seq)
@@ -107,9 +132,15 @@ export function useHistory(
   const [loadError, setLoadError] = useState('')
   const previous = useRef<AbortController | null>(null)
   const [attempt, setAttempt] = useState(0)
-  function receive(message: Message) {
-    client.setQueryData<History>(key, (old) => old && merge(old, id, [message]))
-  }
+  const receive = useCallback(
+    (message: Message) => {
+      client.setQueryData<History>(
+        key,
+        (old) => old && merge(old, id, [message]),
+      )
+    },
+    [client, key, id],
+  )
   useEffect(() => {
     if (!initial.isSuccess || denied) return
     let stopped = false
@@ -163,11 +194,33 @@ export function useHistory(
         disconnect()
         setStatus('denied')
       }
-      async function sync() {
+      async function sync(refresh = false) {
         if (syncing || signal.aborted) return
         syncing = true
         setStatus('syncing')
         try {
+          const first = read()?.messages[0]
+          if (refresh && first?.revision) {
+            let after = first.seq - 1
+            const through = read()?.through ?? 0
+            while (after < through) {
+              const changes = await api<Message[]>(
+                path + '?after_seq=' + after + '&changes=1',
+                undefined,
+                'GET',
+                AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+              )
+              if (signal.aborted) return
+              if (changes.length)
+                client.setQueryData<History>(
+                  key,
+                  (old) => old && merge(old, id, changes),
+                )
+              if (changes.length < pageSize || changes.at(-1)!.seq <= after)
+                break
+              after = changes.at(-1)!.seq
+            }
+          }
           for (;;) {
             const cursor = read()?.through ?? 0
             const batch = await api<Message[]>(
@@ -230,10 +283,11 @@ export function useHistory(
         if (event.type === 'subscribed' && !subscribed) {
           subscribed = true
           window.clearTimeout(deadline)
-          void sync()
+          void sync(true)
         } else if (
           subscribed &&
-          event.type === 'message.created' &&
+          (event.type === 'message.created' ||
+            event.type === 'message.updated') &&
           event.message?.channel_id === id
         ) {
           const message = event.message

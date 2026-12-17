@@ -35,13 +35,12 @@ button:disabled,
   opacity: 0.55;
 }
 button:focus-visible,
-input:focus-visible,
-.field:focus-within,
-.composer:focus-within {
+input:focus-visible {
   outline: 2px solid white !important;
   outline-offset: 1px;
   box-shadow: none !important;
 }
+.composer input:focus-visible,
 .dialogInput input:focus-visible,
 .field input:focus-visible,
 textarea {
@@ -60,7 +59,7 @@ aside,
 }
 .app {
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
 }
 header,
 .layout,
@@ -129,7 +128,6 @@ nav {
   background: #303035;
 }
 .rail [aria-current='true'],
-.composer button,
 form:where(.standardForm) button {
   background: white;
   color: black;
@@ -238,8 +236,7 @@ section {
   margin: 3px 0;
   color: var(--sv-secondary);
 }
-.channel:hover,
-.message:hover {
+.channel:hover {
   background: #ffffff08;
   color: white;
 }
@@ -289,8 +286,7 @@ main {
   position: relative;
   isolation: isolate;
 }
-.glass .bar,
-.glass .composer {
+.glass .bar {
   background:
     linear-gradient(165deg, #ffffff0d, transparent 58%), var(--sv-glass);
   box-shadow:
@@ -339,33 +335,125 @@ dialog p {
     width: 36px;
   }
 }
-ol {
+main:has(> .composer) {
+  background:
+    url('/orbits.svg'),
+    radial-gradient(ellipse at 0% 100%, #19191b, transparent 75%),
+    radial-gradient(ellipse at 100% 0%, #1c1c1f, transparent 72%), #0b0b0d;
+  border-radius: 26px 26px 0 0;
+}
+main > ol {
   overflow: auto;
   flex: 1;
-  margin: 8px -12px 12px;
-  padding: 0 4px;
+  margin: 8px -8px 12px;
+  padding: 0 8px;
   scrollbar-width: thin;
-}
-.date {
   display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 18px 10px;
-  font-size: 13px;
+  flex-direction: column;
+  overflow-anchor: none;
 }
-.date:before,
-.date:after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: #242427;
+main > ol > li {
+  flex: none;
+}
+main > ol > li:first-child {
+  margin-top: auto;
+}
+.date,
+main > ol .empty {
+  width: fit-content;
+  margin: 12px auto 16px;
+  padding: 5px 14px;
+  border-radius: 20px;
+  background: #121214db;
+  color: #dedee2;
+  font-size: 13px;
+  font-weight: 550;
 }
 .message {
   display: flex;
-  gap: 14px;
-  padding: 13px 10px;
-  border-radius: 14px;
+  align-items: flex-end;
+  gap: 9px;
+  padding: 5px 0;
 }
+.message .avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 12px;
+}
+.bubble {
+  max-width: min(74%, 650px);
+  padding: 9px 15px;
+  border-radius: 21px 21px 21px 6px;
+  background: #262629;
+  box-shadow:
+    inset 0 1px #ffffff12,
+    0 2px 6px #03092133;
+  transform-origin: bottom left;
+}
+.bubble b {
+  font-size: 13px;
+  color: #99dcff;
+}
+.bubble p {
+  color: white;
+  margin: 0;
+  line-height: 1.4;
+  display: flow-root;
+}
+.bubble time {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  margin: 7px 0 0 12px;
+  color: #bcbcc5;
+}
+.mine {
+  justify-content: flex-end;
+}
+.mine .bubble {
+  background: linear-gradient(120deg, #325dd2, #5551c9);
+  border-radius: 21px 21px 6px 21px;
+  transform-origin: bottom right;
+}
+.mine time {
+  color: #dceaff;
+}
+.chatFile {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  margin: 4px 0;
+  border-radius: 14px;
+  background: #ffffff14;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.chatFile span:last-of-type {
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+a.chatFile:hover {
+  background: #ffffff24;
+}
+.selectedFile {
+  background: #212124;
+  align-self: flex-start;
+  margin-bottom: 8px;
+  max-width: 100%;
+}
+.selectedFile span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.selectedFile button {
+  padding: 4px;
+}
+
 .avatar {
   display: grid;
   place-items: center;
@@ -420,11 +508,35 @@ p {
   padding: 30px;
 }
 .composer {
-  border: 1px solid var(--sv-edge);
-  background: var(--sv-solid);
-  padding: 10px 12px 10px 18px;
-  border-radius: 16px;
+  flex: none;
+  gap: 10px;
+}
+.messageArea {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-height: 48px;
+  padding: 6px 18px;
+  border-radius: 24px;
+  background: var(--sv-solid);
+  border: 1px solid var(--sv-edge);
+}
+.composerError {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(100% + 14px);
+  pointer-events: none;
+}
+.composerError[role='alert'] {
+  padding: 0;
+}
+.composerError > div {
+  height: auto;
+}
+.composerError [aria-hidden='true'] {
+  position: relative;
+  top: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 textarea {
   field-sizing: content;
@@ -438,12 +550,39 @@ textarea::placeholder,
 .field input::placeholder {
   color: var(--sv-secondary);
 }
-.composer button {
-  border-radius: 50%;
+.composer .attach {
+  color: inherit;
+  background: transparent;
   display: grid;
   place-items: center;
   width: 36px;
   height: 36px;
+  margin-left: -10px;
+  border-radius: 50%;
+}
+.composer .attach:hover {
+  background: #ffffff14;
+}
+.composer .send {
+  border-radius: 50%;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.flat .composer .send {
+  background: #0a84ff;
+  color: white;
+}
+.composer[aria-busy='true'] .send svg {
+  animation: sending 0.7s ease-in-out infinite;
+}
+@keyframes sending {
+  50% {
+    transform: translateY(-4px);
+    opacity: 0.45;
+  }
 }
 .members {
   padding: 22px 16px;
@@ -547,12 +686,8 @@ form:where(.standardForm) input {
     font-size: 16px;
     gap: 4px;
   }
-  .message {
-    gap: 9px;
-    padding: 10px 8px;
-  }
-  ol {
-    margin-inline: -6px;
+  .bubble {
+    max-width: 84%;
   }
 }
 @media (max-width: 440px) {

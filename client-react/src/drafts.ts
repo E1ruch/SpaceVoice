@@ -1,5 +1,7 @@
 type Draft = {
   text: string
+  file?: File
+  reply?: { id: string; author: string; preview: string }
   sending?: boolean
   retry?: { id: string; text: string }
   error?: string
@@ -24,7 +26,14 @@ export function createDrafts() {
     },
     get: (id: string) => values.get(id) ?? empty,
     set(id: string, draft: Draft) {
-      if (!draft.text && !draft.retry) return remove(id)
+      if (
+        !draft.text &&
+        !draft.file &&
+        !draft.reply &&
+        !draft.error &&
+        !draft.retry
+      )
+        return remove(id)
       values.set(id, draft)
       for (const listener of listeners) listener()
     },

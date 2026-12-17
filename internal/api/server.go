@@ -44,6 +44,7 @@ type Server struct {
 	secure       bool
 	hub          eventHub
 	requests     chan struct{}
+	fileSlots    chan struct{}
 	hashSlots    chan struct{}
 	trustedProxy netip.Addr
 	dummyHash    string
@@ -89,7 +90,7 @@ func New(db *pgxpool.Pool, logger *slog.Logger, config Config) (*Server, error) 
 	}
 	return &Server{
 		db: db, log: logger, config: config, secure: origin.Scheme == "https",
-		requests: make(chan struct{}, 256), hashSlots: make(chan struct{}, 4),
+		requests: make(chan struct{}, 256), fileSlots: make(chan struct{}, 4), hashSlots: make(chan struct{}, 4),
 		dummyHash: dummy, trustedProxy: proxy.Unmap(),
 	}, nil
 }
@@ -124,7 +125,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/channels/{id}/permissions", s.request(s.authenticated(s.channelPermissions)))
 	mux.HandleFunc("POST /v1/channels/{id}/members", s.request(s.authenticated(s.addChannelMember)))
 	mux.HandleFunc("GET /v1/channels/{id}/messages", s.request(s.authenticated(s.listMessages)))
-	mux.HandleFunc("POST /v1/channels/{id}/messages", s.request(s.authenticated(s.createMessage)))
+	for _, route := range []string{"PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reaction"} {
+		mux.HandleFunc(route, s.request(s.authenticated(s.changeMessage)))
+	}
+	mux.HandleFunc("GET /v1/messages/{id}/file", s.fileRequest(s.authenticated(s.downloadFile)))
+	mux.HandleFunc("POST /v1/channels/{id}/messages", s.fileRequest(s.authenticated(s.createMessage)))
 	mux.HandleFunc("POST /v1/channels/{id}/voice-token", s.request(s.authenticated(s.voiceToken)))
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, _ *http.Request) {
@@ -134,6 +139,32 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("/", http.FileServer(http.Dir(s.config.WebDir)))
 	}
 	return mux
+}
+
+// Bound concurrent byte buffers and allow time for slower transfers.
+func (s *Server) fileRequest(next http.HandlerFunc) http.HandlerFunc {
+	regular := s.request(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		media, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if r.Method == http.MethodPost && media != "multipart/form-data" {
+			regular(w, r)
+			return
+		}
+		select {
+		case s.fileSlots <- struct{}{}:
+			defer func() { <-s.fileSlots }()
+		default:
+			fail(w, http.StatusServiceUnavailable, "server_busy")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		controller := http.NewResponseController(w)
+		controller.SetReadDeadline(deadline)
+		controller.SetWriteDeadline(deadline)
+		next(w, r.WithContext(ctx))
+	}
 }
 
 func (s *Server) request(next http.HandlerFunc) http.HandlerFunc {

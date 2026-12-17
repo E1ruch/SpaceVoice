@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -219,6 +220,7 @@ func TestChatAcrossReplicas(t *testing.T) {
 		t.Fatal("private channel exposed to legacy replicas", err)
 	}
 	secretURL := second + "/v1/channels/" + secret.ID + "/messages"
+	testAttachment(t, browser, native, browserHeaders, nativeHeaders, secretURL, first, messagesURL)
 	msg := map[string]string{"text": "секрет", "client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9"}
 	callJSON(t, browser, secretURL, http.MethodPost, msg, browserHeaders, 201, nil)
 	callJSON(t, native, secretURL+"?before_seq=-1", http.MethodGet, nil, nativeHeaders, 404, nil)
@@ -397,6 +399,16 @@ func TestChatAcrossReplicas(t *testing.T) {
 	}
 	payload["text"] = "Другой текст"
 	callJSON(t, browser, messagesURL, http.MethodPost, payload, browserHeaders, http.StatusConflict, nil)
+
+	callJSON(t, browser, first+"/v1/messages/"+sent.ID+"/reaction", http.MethodPut, map[string]string{"emoji": "🔥"}, browserHeaders, 200, nil)
+	if got := takeEvent(t, ctx, conn); got.Type != "message.updated" || got.Message == nil || got.Message.Reactions[sent.AuthorID] != "🔥" || got.Message.Seq != sent.Seq {
+		t.Fatalf("reaction across replicas: %+v", got)
+	}
+	var changes []message
+	callJSON(t, browser, messagesURL+"?after_seq=0&changes=1", http.MethodGet, nil, browserHeaders, 200, &changes)
+	if len(changes) != 1 || changes[0].Revision != 2 {
+		t.Fatal(changes)
+	}
 
 	// Parallel requests to the same channel must allocate each sequence once.
 	var writes sync.WaitGroup
@@ -683,4 +695,59 @@ func testSharedLimits(t *testing.T, first, second *pgxpool.Pool, origin string) 
 	check(31, "192.0.2.3", "test@example.test", 429)
 	check(32, "192.0.2.3", "other@example.test", 200)
 	check(33, "invalid", "other@example.test", 400)
+}
+
+func testAttachment(t *testing.T, owner, outsider *http.Client, headers, otherHeaders http.Header, url, base, public string) {
+	t.Helper()
+	upload := func(data []byte, want int) message {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		form.WriteField("client_message_id", "22b8cf82-c82d-49a0-baad-31930f6d5aa9")
+		file, _ := form.CreateFormFile("file", "звёзды.bin")
+		file.Write(data)
+		form.Close()
+		req, _ := http.NewRequest("POST", url, &body)
+		req.Header = headers.Clone()
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		res, err := owner.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("upload status %d, want %d", res.StatusCode, want)
+		}
+		var m message
+		if want < 300 {
+			if err := json.NewDecoder(res.Body).Decode(&m); err != nil || m.FileName != "звёзды.bin" || m.FileSize != len(data) {
+				t.Fatal("attachment metadata", m, err)
+			}
+		}
+		return m
+	}
+	data := make([]byte, maxFileSize+1)
+	upload(data, 413)
+	data = data[:maxFileSize]
+	m := upload(data, 201)
+	path := base + "/v1/messages/" + m.ID + "/file"
+	callJSON(t, outsider, path, "GET", nil, otherHeaders, 404, nil)
+	got, status, err := call(owner, path, "GET", nil, headers)
+	if err != nil || status != 200 || !bytes.Equal(got, data) {
+		t.Fatal("download", status, len(got), err)
+	}
+	upload(data, 200)
+	data[0] = 1
+	upload(data, 409)
+	endpoint := base + "/v1/messages/" + m.ID
+	callJSON(t, outsider, endpoint, "DELETE", nil, otherHeaders, 404, nil)
+	forward := map[string]string{"forward_id": m.ID, "client_message_id": "32b8cf82-c82d-49a0-baad-31930f6d5aa9"}
+	callJSON(t, outsider, public, "POST", forward, otherHeaders, 404, nil)
+	var copy message
+	callJSON(t, owner, url, "POST", forward, headers, 201, &copy)
+	if copy.FileSize != maxFileSize || copy.ForwardedAuthor == "" {
+		t.Fatal("missing forwarded file")
+	}
+	callJSON(t, owner, endpoint, "DELETE", nil, headers, 200, nil)
+	callJSON(t, owner, path, "GET", nil, headers, 404, nil)
 }

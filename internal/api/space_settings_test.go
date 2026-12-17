@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -50,6 +51,15 @@ func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, a
 	callJSON(t, guest, url, "DELETE", patch, other, 403, nil)
 	callJSON(t, guest, url+"/roles", "GET", nil, other, 403, nil)
 	yes, no := true, false
+	var chatPath string
+	var initial []channel
+	do("GET", "/channels", nil, 200, &initial)
+	for _, c := range initial {
+		if c.Kind == "text" {
+			chatPath = server + "/v1/channels/" + c.ID + "/messages"
+		}
+	}
+	testMessageActions(t, owner, guest, auth, other, chatPath, server)
 	var role spaceRole
 	do("POST", "/roles", spaceRole{Name: "Читатель", Color: "#ff5577", CanSend: &no, CanVoice: &no}, 201, &role)
 	do("POST", "/roles", spaceRole{Name: "читатель"}, 409, nil)
@@ -173,4 +183,36 @@ func testSpaceSettings(t *testing.T, server string, owner, guest *http.Client, a
 	do("DELETE", "", map[string]string{"name": "неверно"}, 409, nil)
 	do("DELETE", "", map[string]string{"name": "Звезда"}, 204, nil)
 	do("GET", "/channels", nil, 404, nil)
+}
+
+func testMessageActions(t *testing.T, owner, guest *http.Client, auth, other http.Header, chat, base string) {
+	t.Helper()
+	var first, answer, updated message
+	callJSON(t, owner, chat, "POST", map[string]string{"text": "начало", "client_message_id": "12b8cf82-c82d-49a0-baad-31930f6d5aa9"}, auth, 201, &first)
+	path := base + "/v1/messages/" + first.ID
+	change := map[string]string{"text": "правка"}
+	callJSON(t, guest, path, "PATCH", change, other, 403, nil)
+	callJSON(t, guest, path, "DELETE", nil, other, 403, nil)
+	callJSON(t, owner, path, "PATCH", change, auth, 200, &updated)
+	if !updated.Edited || updated.Text != "правка" {
+		t.Fatal(updated)
+	}
+	callJSON(t, guest, chat, "POST", map[string]string{"text": "ответ", "reply_to": first.ID, "client_message_id": "22b8cf82-c82d-49a0-baad-31930f6d5aa9"}, other, 201, &answer)
+	if answer.ReplyTo != first.ID || !strings.Contains(string(answer.Quote), "правка") {
+		t.Fatal(string(answer.Quote))
+	}
+	for _, emoji := range []string{"🔥", "👍", ""} {
+		var got message
+		callJSON(t, guest, path+"/reaction", "PUT", map[string]string{"emoji": emoji}, other, 200, &got)
+		if got.Reactions[answer.AuthorID] != emoji || len(got.Reactions) > 1 {
+			t.Fatal(got)
+		}
+	}
+	callJSON(t, owner, path, "DELETE", nil, auth, 200, nil)
+	callJSON(t, owner, path, "PATCH", change, auth, 404, nil)
+	var history []message
+	callJSON(t, guest, chat, "GET", nil, other, 200, &history)
+	if len(history) != 2 || !history[0].Deleted || history[0].Text != "" || strings.Contains(string(history[1].Quote), "правка") {
+		t.Fatal(history)
+	}
 }

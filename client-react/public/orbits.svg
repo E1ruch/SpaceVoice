@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="300" fill="none" stroke="#d4d4d8" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" opacity=".075">
+  <defs>
+    <path id="star" d="M0-9Q1-1 7 0Q1 1 0 9Q-1 1-7 0Q-1-1 0-9Z"/>
+    <g id="planet" transform="rotate(-26)">
+      <circle r="19"/><path d="M-17-7C-47-5-40 7 0 7S47-5 17-7M-10-10Q-6-15 0-15"/>
+    </g>
+    <g id="comet" transform="rotate(32)">
+      <path d="M-10 5Q-16-9 11-27Q6-19 9-7L12-11Q13 11 0 11Q-6 11-10 5Z"/><circle cy="2" r="5"/>
+    </g>
+  </defs>
+  <use href="#planet" x="48" y="52"/>
+  <use href="#planet" transform="translate(255 213) rotate(50) scale(.8)"/>
+  <use href="#comet" x="190" y="112"/><use href="#comet" x="53" y="252"/>
+  <g transform="translate(302 64) rotate(39)">
+    <path d="M-10 17Q-18-11 0-31Q18-11 10 17ZM-11 1Q-21 6-19 21L-10 16M11 1Q21 6 19 21L10 16M-6 22Q-5 29 0 34Q5 29 6 22M-9-16H9"/><circle r="5"/>
+  </g>
+  <g transform="translate(139 204) rotate(-30)">
+    <rect x="-7" y="-13" width="14" height="26" rx="3"/><path d="M-7-8H-30V8H-7M7-8H30V8H7M-19-8V8M19-8V8M-10-22Q0-8 10-22ZM0-22V-28M0 13V22"/>
+  </g>
+  <path d="M66 125A19 19 0 1 0 86 149Q61 152 66 125ZM196 251A16 16 0 1 1 165 260Q178 271 196 251Z"/>
+  <path stroke-dasharray="3 4" d="M131 48L164 23L195 51L226 36M288 143L325 121L337 161L304 172Z"/>
+  <g fill="#d4d4d8">
+    <circle cx="131" cy="48" r="2"/><circle cx="164" cy="23" r="2"/><circle cx="195" cy="51" r="2"/><circle cx="226" cy="36" r="2"/>
+    <circle cx="288" cy="143" r="2"/><circle cx="325" cy="121" r="2"/><circle cx="337" cy="161" r="2"/><circle cx="304" cy="172" r="2"/>
+    <path stroke-width="3" d="M24 109h1M101 243h1M267 97h1M231 147h1M342 27h1M148 134h1M83 183h1M304 250h1M104 21h1M26 152h1M120 275h1"/>
+  </g>
+  <use href="#star" x="116" y="93"/><use href="#star" x="245" y="67"/><use href="#star" x="211" y="164"/><use href="#star" x="24" y="196"/><use href="#star" x="256" y="270"/><use href="#star" x="324" y="269"/><use href="#star" x="337" y="217"/><use href="#star" x="92" y="275"/>
+</svg>

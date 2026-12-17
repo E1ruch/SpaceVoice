@@ -505,6 +505,8 @@ export function App({
             )}
             {channel ? (
               <Chat
+                channels={channels.data ?? []}
+                glass={glass}
                 key={channel.id}
                 user={user}
                 channel={channel}

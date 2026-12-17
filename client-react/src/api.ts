@@ -38,9 +38,23 @@ export type Channel = {
   slow_mode_seconds?: number
 }
 export type Message = {
+  revision?: number
+  deleted?: boolean
+  edited?: boolean
+  reactions?: Record<string, string>
+  forwarded_author?: string
+  reply_to?: string
+  quote?: {
+    author_id: string
+    text: string
+    deleted?: boolean
+    revision: number
+  }
   id: string
   seq: number
   channel_id: string
+  file_name?: string
+  file_size?: number
   author_id: string
   text: string
   created_at: string
@@ -85,6 +99,10 @@ const errors: Record<string, string> = {
   invalid_slow_mode: 'Проверьте интервал медленного режима.',
   slow_mode:
     'В канале включён медленный режим. Подождите перед отправкой следующего сообщения.',
+  file_too_large: 'Файл больше 20 МБ. Выберите файл поменьше.',
+  invalid_file: 'Не удалось прочитать файл. Проверьте имя и размер.',
+  message_not_found: 'Сообщение удалено или недоступно.',
+  invalid_reaction: 'Эта реакция недоступна.',
   invalid_message: 'Введите сообщение длиной до 2000 символов.',
   body_too_large: 'Слишком большой объём данных.',
 }
@@ -105,8 +123,11 @@ export async function api<T>(
     signal,
     credentials: 'same-origin',
     cache: 'no-store',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: JSON.stringify(body),
+    headers:
+      body && !(body instanceof FormData)
+        ? { 'Content-Type': 'application/json' }
+        : undefined,
+    body: body instanceof FormData ? body : JSON.stringify(body),
   })
   if (response.status === 204) return undefined as T
   const data = await response.json().catch(() => null)

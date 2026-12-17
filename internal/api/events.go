@@ -129,8 +129,12 @@ func (h *eventHub) hasSubscribers(channelID string) bool {
 func (h *eventHub) publish(m message) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	kind := "message.created"
+	if m.Revision > 1 {
+		kind = "message.updated"
+	}
 	for client := range h.byChannel[m.ChannelID] {
-		offer(client, event{Type: "message.created", ChannelID: m.ChannelID, Message: &m})
+		offer(client, event{Type: kind, ChannelID: m.ChannelID, Message: &m})
 	}
 }
 
