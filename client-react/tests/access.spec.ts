@@ -1,5 +1,68 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { mockApi } from './api'
+
+async function watchSweep(page: Page) {
+  return page.evaluate(() => {
+    const root = document.documentElement
+    new MutationObserver(() => {
+      root.dataset.sweepSeen = 'true'
+    }).observe(root, { attributeFilter: ['data-sweep'] })
+    return (
+      typeof document.startViewTransition === 'function' &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches &&
+      !!document.createElement('canvas').getContext('webgl2')
+    )
+  })
+}
+
+for (const glass of [true, false]) {
+  test(
+    'Форма аккаунта ' + (glass ? 'Glass' : 'без стекла'),
+    async ({ page }, info) => {
+      if (!glass)
+        await page.addInitScript(() =>
+          localStorage.setItem('spacevoice.glass', 'off'),
+        )
+      const requests = await mockApi(page, {
+        signedIn: false,
+        empty: false,
+        owner: true,
+      })
+      await page.setViewportSize({ width: 1280, height: 800 })
+      await page.goto('/')
+      const email = page.getByLabel('Электронная почта')
+      const password = page.getByLabel('Пароль', { exact: true })
+      await expect(email).toBeVisible()
+      await page.screenshot({
+        path: info.outputPath('login.png'),
+        animations: 'disabled',
+      })
+      await email.fill('user@example.org')
+      await page.getByText('Регистрация', { exact: true }).click()
+      await expect(email).toHaveValue('user@example.org')
+      await page.getByLabel('Имя', { exact: true }).fill('Алексей')
+      await page.screenshot({
+        path: info.outputPath('register.png'),
+        animations: 'disabled',
+      })
+      await password.fill('short')
+      await page.getByRole('button', { name: 'Показать пароль' }).click()
+      await expect(password).toHaveAttribute('type', 'text')
+      await page.getByRole('button', { name: 'Скрыть пароль' }).click()
+      await expect(password).toHaveAttribute('type', 'password')
+      await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
+      await expect(page.getByRole('alert')).toContainText('12 символов')
+      expect(requests.some((r) => r.path === 'auth/register')).toBe(false)
+      await password.fill('valid password')
+      const supported = await watchSweep(page)
+      await password.press('Enter')
+      await expect(page.locator('h1')).toHaveText('общий')
+      await expect(page.locator('html[data-sweep-seen]')).toHaveCount(
+        glass && supported ? 1 : 0,
+      )
+    },
+  )
+}
 
 test('Регистрация, вход, первый сервер с логотипом, выход', async ({
   page,
@@ -13,7 +76,7 @@ test('Регистрация, вход, первый сервер с логот�
   await page.getByText('Регистрация', { exact: true }).click()
   await page.getByLabel('Имя', { exact: true }).fill('Игрок')
   await page.getByLabel('Электронная почта').fill('demo@example.org')
-  await page.getByLabel('Пароль').fill('example secret')
+  await page.getByLabel('Пароль', { exact: true }).fill('example secret')
   await page
     .getByRole('button', { name: 'Зарегистрироваться', exact: true })
     .click()
@@ -157,11 +220,16 @@ test('Вход по почте после ошибки и восстановле
   )
   await page.goto('/')
   await page.getByLabel('Электронная почта').fill('demo@example.org')
-  await page.getByLabel('Пароль').fill('test password')
+  const supported = await watchSweep(page)
+  await page.getByLabel('Пароль', { exact: true }).fill('test password')
   await page.getByRole('button', { name: 'Войти' }).click()
   await expect(page.getByRole('alert')).toHaveText('Неверная почта или пароль.')
+  await expect(page.locator('html[data-sweep-seen]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Войти' }).click()
   await expect(page.locator('h1')).toHaveText('общий')
+  await expect(page.locator('html[data-sweep-seen]')).toHaveCount(
+    supported ? 1 : 0,
+  )
   await page.reload()
   await expect(page.locator('h1')).toHaveText('общий')
   expect(requests.filter((r) => r.path === 'me')).toHaveLength(2)

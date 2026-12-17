@@ -1,0 +1,187 @@
+.authScene {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background:
+    radial-gradient(
+      ellipse at 50% 42%,
+      transparent 20%,
+      #07070966 72%,
+      #050507c9
+    ),
+    url('/orbits.svg'),
+    radial-gradient(ellipse at 50% 40%, #282833, #131315 56%, #080809);
+}
+.authPanel {
+  width: min(440px, 100%);
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 34px;
+  border: 1px solid #ffffff24;
+  background: #161619;
+  box-shadow:
+    0 36px 100px #0009,
+    0 6px 20px #0004,
+    inset 0 1px #ffffff12;
+  animation: authEnter 0.35s ease-out;
+}
+.authSky {
+  display: grid;
+  height: 150px;
+  background: #161619 url('./auth-sky.svg') center top / 100% 100% no-repeat;
+  padding-bottom: 30px;
+  place-items: center;
+}
+.authSky h1 {
+  font-size: 29px;
+  line-height: 1;
+  letter-spacing: -1.25px;
+  gap: 10px;
+  color: #fff;
+  font-weight: 690;
+  text-shadow: 0 2px 22px #9eadff40;
+}
+.authSky h1 svg {
+  color: white;
+}
+.authBody {
+  padding: 0 clamp(20px, 4vw, 36px) 36px;
+}
+.authBody .serverModes {
+  margin: 0 0 25px;
+}
+.authBody .serverTabs {
+  background: #0d0d10;
+}
+.authBody .serverLens,
+.authBody .serverTabs label:has(:checked) {
+  background-color: #34343b;
+}
+.authBody .serverTabs label:focus-within,
+.authBody .serverTabs [role='radio']:focus-visible {
+  outline: none;
+}
+.authBody
+  .serverTabs
+  :is(label:has(:focus-visible), [role='radio']:focus-visible) {
+  box-shadow: 0 0 0 2px #7797ff;
+}
+.authBody form fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.authRow {
+  min-width: 0;
+  animation: authEnter 0.22s ease-out;
+}
+.authLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 5px 8px;
+  gap: 6px;
+  color: #e4e4eb;
+  font-size: 14px;
+  font-weight: 550;
+}
+.authLabel span {
+  color: #a7a7b3;
+  font-size: 12px;
+  font-weight: 400;
+}
+.authInput {
+  gap: 11px;
+  font-size: 15px;
+  transition: box-shadow 0.2s;
+}
+.authInput.plain {
+  display: flex;
+  align-items: center;
+  background: #202024;
+  border-radius: 26px;
+  height: 48px;
+  padding: 0 18px;
+  box-shadow: inset 0 0 0 1px #ffffff16;
+}
+.authInput.plain > svg,
+.authInput.plain .authReveal {
+  color: #aaaab5;
+}
+.authInput input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  font-size: 15px;
+}
+.authInput input:focus-visible {
+  outline: none !important;
+}
+.authInput input::placeholder {
+  color: #92929e;
+  font-weight: 400;
+}
+.authInput input:-webkit-autofill {
+  -webkit-text-fill-color: white;
+  transition: background-color 9999s;
+}
+.authRow .authInput:focus-within {
+  box-shadow:
+    0 0 0 1.5px #739bffab,
+    0 0 16px #5889ff13;
+}
+.authRow .authInput:has([aria-invalid='true']) {
+  box-shadow: 0 0 0 1px #ff808e99;
+}
+.authReveal {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  margin-right: -8px;
+}
+.authReveal:hover {
+  background: #ffffff18;
+}
+.authBody [role='alert'] {
+  background: #ff657414;
+  color: #ffabb2;
+  padding: 10px 15px;
+  border-radius: 16px;
+  font-size: 14px;
+  animation: authEnter 0.2s ease-out;
+}
+.authBody .authSubmit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  height: 50px;
+  border-radius: 26px;
+  background-color: #406bf0;
+  color: white;
+  font-size: 15px;
+  font-weight: 620;
+  margin-top: 8px;
+  box-shadow:
+    inset 0 1px #ffffff38,
+    0 6px 22px #305ddd26;
+}
+.authSubmit:enabled:hover {
+  background-color: #527cff;
+}
+.authSubmit svg {
+  transition: transform 0.2s;
+}
+.authSubmit:enabled:hover svg {
+  transform: translateX(3px);
+}
+@keyframes authEnter {
+  from {
+    opacity: 0;
+    translate: 0 7px;
+  }
+}
