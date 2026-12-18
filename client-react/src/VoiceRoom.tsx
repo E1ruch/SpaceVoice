@@ -160,6 +160,19 @@ export function VoiceRoom({
     autoGainControl,
   ])
 
+  const resumeMic = useRef(false)
+  function toggleSound() {
+    if (!silent.current) {
+      resumeMic.current =
+        !!active.current?.wantMic && !latest.current.pushToTalk
+      setSilent(true)
+      requestMic(false)
+    } else {
+      setSilent(false)
+      if (resumeMic.current && !latest.current.pushToTalk) requestMic(true)
+      resumeMic.current = false
+    }
+  }
   function setSilent(value: boolean) {
     silent.current = value
     setSoundOff(value)
@@ -368,7 +381,7 @@ export function VoiceRoom({
     if (
       !attempt ||
       attempt.wantMic === enabling ||
-      (enabling && attempt.reconnecting)
+      (enabling && (attempt.reconnecting || silent.current))
     )
       return
     attempt.wantMic = enabling
@@ -488,12 +501,14 @@ export function VoiceRoom({
           muted={muted}
           silent={soundOff}
           disabled={
-            (!pushToTalk && micPending) || (muted && phase === 'reconnecting')
+            soundOff ||
+            (!pushToTalk && micPending) ||
+            (muted && phase === 'reconnecting')
           }
           toggleMic={() => requestMic(muted)}
           holdMic={pushToTalk ? requestMic : undefined}
           talkKey={talkKeyLabel(talkKey)}
-          toggleSound={() => setSilent(!soundOff)}
+          toggleSound={toggleSound}
           leave={leave}
           profile={profile}
         />

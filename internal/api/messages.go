@@ -13,6 +13,7 @@ import (
 )
 
 type message struct {
+	Pinned          bool              `json:"pinned,omitempty"`
 	Revision        int64             `json:"revision"`
 	Edited          bool              `json:"edited,omitempty"`
 	Deleted         bool              `json:"deleted,omitempty"`
@@ -35,11 +36,11 @@ type message struct {
 const messageColumns = `id, channel_id, author_id, seq, client_message_id, body, created_at,
  COALESCE(file_name,''), COALESCE(octet_length(file_data),0),revision,edited,deleted,reactions,
  COALESCE(reply_to::text,''), (SELECT json_build_object('author_id',q.author_id,'text',left(coalesce(nullif(q.body,''),q.file_name,''),160),'deleted',q.deleted,'revision',q.revision)
- FROM messages q WHERE q.id=messages.reply_to),COALESCE(forwarded_from::text,''),COALESCE(forwarded_author,'')`
+ FROM messages q WHERE q.id=messages.reply_to),COALESCE(forwarded_from::text,''),COALESCE(forwarded_author,''),pinned`
 
 func readMessage(row pgx.Row) (message, error) {
 	var m message
-	err := row.Scan(&m.ID, &m.ChannelID, &m.AuthorID, &m.Seq, &m.ClientMessageID, &m.Text, &m.CreatedAt, &m.FileName, &m.FileSize, &m.Revision, &m.Edited, &m.Deleted, &m.Reactions, &m.ReplyTo, &m.Quote, &m.ForwardedFrom, &m.ForwardedAuthor)
+	err := row.Scan(&m.ID, &m.ChannelID, &m.AuthorID, &m.Seq, &m.ClientMessageID, &m.Text, &m.CreatedAt, &m.FileName, &m.FileSize, &m.Revision, &m.Edited, &m.Deleted, &m.Reactions, &m.ReplyTo, &m.Quote, &m.ForwardedFrom, &m.ForwardedAuthor, &m.Pinned)
 	m.CreatedAt = m.CreatedAt.UTC()
 	return m, err
 }
@@ -77,6 +78,17 @@ func (s *Server) listMessages(w http.ResponseWriter, r *http.Request, current se
 		args = append(args, cursor)
 	}
 
+	if query.Get("pinned") == "1" {
+		filter += " AND pinned AND NOT deleted"
+	}
+	if q := query.Get("q"); q != "" {
+		if len(q) > 8000 {
+			fail(w, 400, "invalid_message")
+			return
+		}
+		args = append(args, q)
+		filter += " AND NOT deleted AND strpos(lower(body || ' ' || coalesce(file_name,'')),lower($" + strconv.Itoa(len(args)) + "::text))>0"
+	}
 	// On resubscribe refresh edits and reactions in the already cached range.
 	if query.Get("changes") == "1" && after != "" {
 		filter += " AND (revision>1 OR reply_to IS NOT NULL)"

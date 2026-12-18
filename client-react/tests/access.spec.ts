@@ -199,7 +199,11 @@ test('Истечение сессии убирает содержимое кан
   await mockApi(page, opts)
   await page.goto('/')
   await expect(page.locator('.message')).toHaveCount(7)
-  opts.signedIn = false
+  // Expire at channel selection so background activity cannot sign out before the click.
+  await page.route('**/v1/channels/2/messages', (route) => {
+    opts.signedIn = false
+    return route.fallback()
+  })
   await page.getByRole('button', { name: 'игры', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Войти', exact: true }),

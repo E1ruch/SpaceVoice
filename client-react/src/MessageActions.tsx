@@ -14,6 +14,7 @@ import {
 } from '@/components/liquid-glass'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
+  PinIcon,
   HappyIcon,
   ReplyIcon,
   Share01Icon,
@@ -44,6 +45,7 @@ const titles = {
 }
 type Action = keyof typeof titles
 type Controls = {
+  manage: boolean
   glass: boolean
   userID: string
   receive: (m: Message) => void
@@ -60,7 +62,7 @@ export function Bubble({
   message: Message
   children: ReactNode
 }) {
-  const { glass, userID, receive, reply, open, report } =
+  const { manage, glass, userID, receive, reply, open, report } =
     useContext(MessageControls)!
   const [tools, setTools] = useState<'main' | 'emoji' | null>(null)
   const [top, setTop] = useState<number>()
@@ -104,6 +106,31 @@ export function Bubble({
     return <div className="bubble removed">Сообщение удалено</div>
   function toolbar() {
     const actions = [
+      ...(manage
+        ? [
+            {
+              label: message.pinned ? 'Открепить' : 'Закрепить',
+              icon: PinIcon,
+              run: async () => {
+                if (busy) return
+                setBusy(true)
+                try {
+                  receive(
+                    await api<Message>(
+                      'messages/' + message.id + '/pin',
+                      { pinned: !message.pinned },
+                      'PUT',
+                    ),
+                  )
+                } catch (error) {
+                  report(error)
+                } finally {
+                  setBusy(false)
+                }
+              },
+            },
+          ]
+        : []),
       { label: 'Добавить реакцию', icon: HappyIcon, run: () => show('emoji') },
       { label: 'Ответить', icon: ReplyIcon, run: () => reply(message) },
       {

@@ -125,6 +125,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /v1/channels/{id}", s.request(s.authenticated(s.updateChannel)))
 	mux.HandleFunc("GET /v1/channels/{id}/permissions", s.request(s.authenticated(s.channelPermissions)))
 	mux.HandleFunc("POST /v1/channels/{id}/members", s.request(s.authenticated(s.addChannelMember)))
+	mux.HandleFunc("GET /v1/activity", s.request(s.authenticated(s.activity)))
+	mux.HandleFunc("PUT /v1/channels/{id}/read", s.request(s.authenticated(s.markRead)))
+	mux.HandleFunc("PUT /v1/messages/{id}/pin", s.request(s.authenticated(s.changeMessage)))
 	mux.HandleFunc("GET /v1/channels/{id}/messages", s.request(s.authenticated(s.listMessages)))
 	for _, route := range []string{"PATCH /v1/messages/{id}", "DELETE /v1/messages/{id}", "PUT /v1/messages/{id}/reaction"} {
 		mux.HandleFunc(route, s.request(s.authenticated(s.changeMessage)))

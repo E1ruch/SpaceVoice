@@ -1,4 +1,6 @@
 import { GlassButton } from '@/components/liquid-glass/glass-button'
+import { useRead } from './Activity'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { Bubble, MessageControls, MessageDialog } from './MessageActions'
 import { MessageInput } from './glass-input-basic'
 import { useHistory, type ChannelOnline } from './history'
@@ -105,6 +107,7 @@ const MessageRow = memo(function MessageRow({
         {!mine && <Avatar name={author} avatar={member?.avatar} />}
         <Bubble message={message}>
           {!mine && <b style={{ color: member?.color }}>{author}</b>}
+          {message.pinned && <span className="pinLabel">Закреплено</span>}
           {message.forwarded_author && (
             <div className="forwarded">
               Переслано от {message.forwarded_author}
@@ -185,6 +188,9 @@ const MessageRows = memo(function MessageRows({
 })
 
 type Props = {
+  manage: boolean
+  pinned: boolean
+  closePins: () => void
   onOnline: (value: ChannelOnline | undefined) => void
   channels: Channel[]
   glass: boolean
@@ -197,6 +203,9 @@ type Props = {
   endSession: () => void
 }
 export function Chat({
+  manage,
+  pinned,
+  closePins,
   onOnline,
   channels,
   glass,
@@ -230,10 +239,35 @@ export function Chat({
     retry: retryConnection,
   } = useHistory(user.id, channel, endSession, onOnline)
   const messages = history.data?.messages
-  const items = useMemo(
-    () => filterMessages(messages ?? [], query),
-    [messages, query],
-  )
+  // Keep filtered pages separate so a sparse match cannot advance the chat cursor.
+  const first = messages?.[0]?.seq ?? 0
+  const filter = pinned
+    ? 'pinned=1'
+    : query.trim()
+      ? 'q=' + encodeURIComponent(query.trim())
+      : ''
+  const older = useInfiniteQuery({
+    queryKey: [user.id, channel.id, 'filtered', filter, first],
+    enabled: !!filter && first > 1 && status !== 'denied',
+    initialPageParam: first,
+    gcTime: 0,
+    queryFn: ({ signal, pageParam }) =>
+      api<Message[]>(
+        path + '?' + filter + '&before_seq=' + pageParam,
+        undefined,
+        'GET',
+        signal,
+      ),
+    getNextPageParam: (page) => (page.length === 100 ? page[0].seq : undefined),
+  })
+  const items = useMemo(() => {
+    const local = pinned
+      ? (messages ?? []).filter((m) => m.pinned)
+      : filterMessages(messages ?? [], query)
+    return older.data
+      ? [...older.data.pages.slice().reverse().flat(), ...local]
+      : local
+  }, [messages, pinned, query, older.data])
   const draft = useSyncExternalStore(drafts.subscribe, () =>
     drafts.get(channel.id),
   )
@@ -275,6 +309,12 @@ export function Chat({
   }, [messages, query])
   const busy = draft.sending
   const bottom = useRef(true)
+  const [atEnd, setAtEnd] = useState(true)
+  useRead(
+    user.id,
+    channel.id,
+    !filter && atEnd && status === 'live' ? (history.data?.through ?? 0) : 0,
+  )
   const feedWidth = useRef(0)
   const anchor = useRef<{ node: HTMLElement; top: number } | null>(null)
   useLayoutEffect(() => {
@@ -282,11 +322,11 @@ export function Chat({
     if (!list) return
     const resize = new ResizeObserver(() => {
       feedWidth.current = list.clientWidth
-      if (bottom.current && !query) list.scrollTop = list.scrollHeight
+      if (bottom.current && !filter) list.scrollTop = list.scrollHeight
     })
     resize.observe(list)
     return () => resize.disconnect()
-  }, [query])
+  }, [filter])
   function rememberPosition() {
     const list = feed.current
     if (!list) return
@@ -303,13 +343,13 @@ export function Chat({
     anchor.current = null
     if (saved?.node.isConnected) {
       list.scrollTop += saved.node.getBoundingClientRect().top - saved.top
-    } else if (bottom.current && !query) {
+    } else if (bottom.current && !filter) {
       list.scrollTop = list.scrollHeight
     }
-  }, [history.data, query, status, draft.file, draft.reply])
+  }, [history.data, filter, status, draft.file, draft.reply])
   useLayoutEffect(() => {
-    if (feed.current && query) feed.current.scrollTop = 0
-  }, [query])
+    if (feed.current && filter) feed.current.scrollTop = 0
+  }, [filter])
   async function send() {
     const text = draft.text.trim()
     if (
@@ -343,7 +383,11 @@ export function Chat({
       bottom.current = true
       receive(saved)
       if (drafts.get(channel.id) === pending) drafts.remove(channel.id)
-      if (feed.current) clearSearch()
+      if (feed.current) {
+        setAtEnd(true)
+        closePins()
+        clearSearch()
+      }
       requestAnimationFrame(() => {
         if (feed.current) feed.current.scrollTop = feed.current.scrollHeight
       })
@@ -363,6 +407,7 @@ export function Chat({
   const arrow = <HugeiconsIcon icon={ArrowUp02Icon} size={21} />
   const controls = useMemo<React.ContextType<typeof MessageControls>>(
     () => ({
+      manage,
       glass,
       userID: user.id,
       receive,
@@ -391,7 +436,16 @@ export function Chat({
           ?.focus({ preventScroll: true })
       },
     }),
-    [glass, user.id, user.display_name, receive, members, drafts, channel.id],
+    [
+      manage,
+      glass,
+      user.id,
+      user.display_name,
+      receive,
+      members,
+      drafts,
+      channel.id,
+    ],
   )
   const replying =
     draft.reply && messages?.find((m) => m.id === draft.reply?.id)
@@ -413,6 +467,12 @@ export function Chat({
           )}
         </div>
       )}
+      {pinned && (
+        <div className="filterBar">
+          Закреплённые сообщения
+          <button onClick={closePins}>Вернуться в чат</button>
+        </div>
+      )}
       <MessageControls.Provider value={controls}>
         <ol
           ref={feed}
@@ -421,11 +481,28 @@ export function Chat({
             const list = e.currentTarget
             // A pending scroll event can run after reflow but before ResizeObserver.
             if (list.clientWidth !== feedWidth.current) return
+            if (filter) return
             bottom.current =
               list.scrollHeight - list.clientHeight - list.scrollTop < 48
+            setAtEnd(bottom.current)
           }}
         >
-          {history.data?.earlier && (
+          {filter && older.isFetching && <li className="date">Поиск…</li>}
+          {filter && (older.hasNextPage || older.isError) && (
+            <li className="older">
+              <button
+                disabled={older.isFetching}
+                onClick={() =>
+                  older.isError && !older.data
+                    ? older.refetch()
+                    : older.fetchNextPage()
+                }
+              >
+                {older.isError ? 'Повторить поиск' : 'Ещё результаты'}
+              </button>
+            </li>
+          )}
+          {!pinned && history.data?.earlier && (
             <li className="older">
               <button
                 disabled={loading}
@@ -458,11 +535,18 @@ export function Chat({
             user={user}
             today={new Date().toDateString()}
           />
-          {history.isSuccess && !items.length && (
-            <li className="empty">
-              {query ? 'Ничего не найдено' : 'Здесь пока нет сообщений'}
-            </li>
-          )}
+          {history.isSuccess &&
+            !older.isFetching &&
+            !older.isError &&
+            !items.length && (
+              <li className="empty">
+                {pinned
+                  ? 'Нет закреплённых сообщений'
+                  : query
+                    ? 'Ничего не найдено'
+                    : 'Здесь пока нет сообщений'}
+              </li>
+            )}
         </ol>
       </MessageControls.Provider>
       {dialog && (
@@ -520,6 +604,44 @@ export function Chat({
           >
             <HugeiconsIcon icon={Cancel01Icon} size={18} />
           </button>
+        </div>
+      )}
+      {!busy && /(?:^|\s)@[^\s@]*$/u.test(draft.text) && (
+        <div className="mentionChoices">
+          {members
+            .filter(
+              (m) =>
+                m.id !== user.id &&
+                m.display_name
+                  .toLowerCase()
+                  .startsWith(
+                    draft.text
+                      .slice(draft.text.lastIndexOf('@') + 1)
+                      .toLowerCase(),
+                  ),
+            )
+            .slice(0, 8)
+            .map((m) => (
+              <button
+                key={m.id}
+                onClick={() => {
+                  drafts.set(channel.id, {
+                    ...draft,
+                    text:
+                      draft.text.slice(0, draft.text.lastIndexOf('@') + 1) +
+                      m.display_name +
+                      ' ',
+                  })
+                  feed.current?.parentElement
+                    ?.querySelector<HTMLElement>(
+                      '.composer [aria-label="Сообщение"]',
+                    )
+                    ?.focus()
+                }}
+              >
+                @{m.display_name}
+              </button>
+            ))}
         </div>
       )}
       <div className="composer" aria-busy={busy}>

@@ -38,6 +38,7 @@ export type Channel = {
   slow_mode_seconds?: number
 }
 export type Message = {
+  pinned?: boolean
   revision?: number
   deleted?: boolean
   edited?: boolean

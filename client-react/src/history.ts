@@ -137,12 +137,14 @@ export function useHistory(
   const [attempt, setAttempt] = useState(0)
   const receive = useCallback(
     (message: Message) => {
+      if (message.revision && message.revision > 1)
+        void client.invalidateQueries({ queryKey: [userId, id, 'filtered'] })
       client.setQueryData<History>(
         key,
         (old) => old && merge(old, id, [message]),
       )
     },
-    [client, key, id],
+    [client, key, id, userId],
   )
   useEffect(() => {
     if (!initial.isSuccess || denied) return
@@ -251,6 +253,10 @@ export function useHistory(
               return
             }
           }
+          if (refresh)
+            void client.invalidateQueries({
+              queryKey: [userId, id, 'filtered'],
+            })
           failures = 0
           setStatus('live')
         } catch (error) {
@@ -304,6 +310,10 @@ export function useHistory(
             event.type === 'message.updated') &&
           event.message?.channel_id === id
         ) {
+          if (event.type === 'message.updated')
+            void client.invalidateQueries({
+              queryKey: [userId, id, 'filtered'],
+            })
           const message = event.message
           client.setQueryData<History>(
             key,

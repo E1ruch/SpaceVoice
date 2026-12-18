@@ -67,6 +67,8 @@ export async function mockApi(
       return send({ user })
     }
     if (!opts.signedIn) return send({ error: 'invalid_session' }, 401)
+    if (path === 'activity') return send([])
+    if (path.endsWith('/read')) return route.fulfill({ status: 204 })
     if (path === 'auth/logout') {
       opts.signedIn = false
       return route.fulfill({ status: 204 })

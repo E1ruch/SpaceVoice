@@ -259,3 +259,25 @@ test('push-to-talk closes immediately when released during a pending unmute', as
   await waitFor(() => expect(harness.publication.mute).toHaveBeenCalledOnce())
   expect(participant.isMicrophoneEnabled).toBe(false)
 })
+
+test('deafen closes an open microphone and restores it only after sound returns', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({
+      server_url: 'ws://localhost:7880',
+      participant_token: 'test',
+    }),
+  )
+  render(<VoiceRoom channel={channel} close={vi.fn()} />)
+  await screen.findByTitle('Выключить микрофон')
+  fireEvent.click(screen.getByTitle('Выключить звук комнаты'))
+  expect(harness.track.mediaStreamTrack.enabled).toBe(false)
+  await waitFor(() => expect(harness.publication.mute).toHaveBeenCalledOnce())
+  expect(
+    (screen.getByTitle('Включить микрофон') as HTMLButtonElement).disabled,
+  ).toBe(true)
+  fireEvent.click(screen.getByTitle('Включить звук комнаты'))
+  await screen.findByTitle('Выключить микрофон')
+  expect(
+    harness.room.localParticipant.setMicrophoneEnabled,
+  ).toHaveBeenCalledTimes(2)
+})

@@ -1,0 +1,101 @@
+.readBadge {
+  display: inline-block;
+  flex: none;
+  padding: 2px 6px;
+  min-width: 19px;
+  border-radius: 14px;
+  background: #2866db;
+  color: white;
+  font: 600 12px/15px system-ui;
+}
+button:has(> .readBadge) {
+  position: relative;
+}
+button[aria-label] > .readBadge {
+  position: absolute;
+  right: 0;
+  top: 0;
+  box-shadow: 0 0 0 2px #151519;
+}
+.notifications {
+  width: min(360px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 22px;
+  border-radius: 22px;
+  background: #1a1b20;
+  color: white;
+  margin: auto;
+}
+.notifications h3,
+.notifications label,
+.notifications button,
+.notifications select {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+}
+.notifications select,
+.notifications button:not(.primary),
+.mentionChoices button,
+.filterBar button {
+  background: #ffffff10;
+  color: white;
+  padding: 8px 12px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.notifications option {
+  background: #1a1b20;
+}
+.notifications button:hover,
+.mentionChoices button:hover,
+.filterBar button:hover {
+  background: #2760c5;
+}
+.activityToast {
+  position: fixed;
+  top: 60px;
+  right: 14px;
+  z-index: 100;
+  max-width: 90vw;
+  background: #292932;
+  color: white;
+  padding: 14px 18px;
+  border-radius: 18px;
+  overflow-wrap: anywhere;
+}
+.mentionChoices,
+.filterBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: auto;
+  padding: 6px;
+  flex-shrink: 0;
+}
+.mentionChoices button {
+  white-space: nowrap;
+}
+.pinLabel {
+  display: block;
+  font-size: 12px;
+  opacity: 0.8;
+}
+@media (max-width: 960px) {
+  .bar:not(:has(.field)) .channelToolsBar button.secondary {
+    display: grid;
+  }
+  .channelToolsBar button {
+    width: 32px;
+    height: 34px;
+  }
+}
+@media (max-width: 440px) {
+  .channelIdentity .channelOnline {
+    display: none;
+  }
+  .channelToolsBar button {
+    width: 29px;
+  }
+}

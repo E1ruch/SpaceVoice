@@ -48,6 +48,7 @@ import {
   type Channel,
 } from './api'
 import { useVoicePreferences } from './voicePreferences'
+import { Notifications, ReadBadge, useActivity } from './Activity'
 import { Avatar, Chat } from './Chat'
 import { createDrafts } from './drafts'
 import {
@@ -116,6 +117,8 @@ export function App({
   const [voiceSpace, setVoiceSpace] = useState<string>()
   const [voiceChannel, setVoiceChannel] = useState<Channel>()
   const [online, setOnline] = useState<ChannelOnline>()
+  const activity = useActivity(user.id, glass)
+  const [pinned, setPinned] = useState(false)
   const [search, setSearch] = useState(false)
   const [query, setQuery] = useState('')
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
@@ -189,6 +192,7 @@ export function App({
     setDialog({ title, target, kind })
   }
   function selectSpace(id: string) {
+    setPinned(false)
     setSelected(id)
     setNavigation(false)
     setQuery('')
@@ -199,6 +203,7 @@ export function App({
       setNavigation(false)
       return
     }
+    setPinned(false)
     setChannels({ ...channelsBySpace, [c.space_id]: c.id })
     setNavigation(false)
     setQuery('')
@@ -268,6 +273,10 @@ export function App({
                           : HashtagIcon,
                     )}
                     <span>{c.name}</span>
+                    <ReadBadge
+                      count={activity.channels.get(c.id)?.count}
+                      mention={activity.channels.get(c.id)?.mention}
+                    />
                   </button>
                   {(access.channels ||
                     access.roles ||
@@ -317,6 +326,7 @@ export function App({
       onKeyDown={(e) => {
         if (e.key !== 'Escape' || dialog || e.defaultPrevented) return
         if (navigation) setNavigation(false)
+        else if (pinned) setPinned(false)
         else if (search) closeSearch()
         else setMembers(false)
       }}
@@ -387,6 +397,7 @@ export function App({
                     ) : (
                       Array.from(s.name).slice(0, 2).join('').toUpperCase()
                     )}
+                    <ReadBadge count={activity.spaces.get(s.id)} />
                     {voiceSpace === s.id && (
                       <span className="voice-badge" aria-hidden>
                         <HugeiconsIcon
@@ -472,7 +483,13 @@ export function App({
                     {
                       label: 'Закреплённые сообщения',
                       icon: icon(PinIcon),
-                      run: () => open('Закреплённые сообщения'),
+                      run: () => {
+                        if (channel) {
+                          closeSearch()
+                          setPinned(!pinned)
+                        }
+                      },
+                      pressed: pinned,
                       secondary: true,
                     },
                     {
@@ -493,6 +510,7 @@ export function App({
                                 label: 'Поиск',
                                 icon: icon(Search01Icon),
                                 run: () => {
+                                  setPinned(false)
                                   setSearch(true)
                                   requestAnimationFrame(() =>
                                     searchButton.current
@@ -538,6 +556,9 @@ export function App({
             )}
             {channel ? (
               <Chat
+                pinned={pinned}
+                closePins={() => setPinned(false)}
+                manage={access.channels}
                 onOnline={setOnline}
                 channels={channels.data ?? []}
                 glass={glass}
@@ -630,7 +651,21 @@ export function App({
           />
         </Suspense>
       )}
+      {activity.toaster}
+      {dialog?.title === 'Уведомления' && (
+        <Notifications
+          activity={activity}
+          spaces={spaces.data ?? []}
+          close={() => setDialog(undefined)}
+          select={(row) => {
+            setDialog(undefined)
+            selectSpace(row.space_id)
+            setChannels((old) => ({ ...old, [row.space_id]: row.channel_id }))
+          }}
+        />
+      )}
       {dialog &&
+        dialog.title !== 'Уведомления' &&
         dialog.title !== 'Профиль' &&
         dialog.title !== serverSettings &&
         dialog.title !== invite && (

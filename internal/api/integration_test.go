@@ -303,10 +303,41 @@ func TestChatAcrossReplicas(t *testing.T) {
 	if got := takeEvent(t, ctx, conn); got.Type != "subscribed" {
 		t.Fatal("selected member denied")
 	}
-	callJSON(t, native, second+"/v1/channels/"+shared.ID+"/messages", http.MethodPost, msg, nativeHeaders, 201, nil)
+	var sharedMessage message
+	callJSON(t, native, second+"/v1/channels/"+shared.ID+"/messages", http.MethodPost, map[string]string{"text": "@Лис, тест 100%", "client_message_id": msg["client_message_id"]}, nativeHeaders, 201, &sharedMessage)
 	if got := takeEvent(t, ctx, conn); got.Type != "message.created" || got.ChannelID != shared.ID {
 		t.Fatalf("missing private message: %+v", got)
 	}
+	t.Run("ChannelActivity", func(t *testing.T) {
+		var rows []activity
+		callJSON(t, browser, first+"/v1/activity", "GET", nil, browserHeaders, 200, &rows)
+		if !slices.ContainsFunc(rows, func(a activity) bool { return a.Channel == shared.ID && a.Count == 1 && a.Mention == 1 }) {
+			t.Fatal(rows)
+		}
+		callJSON(t, native, second+"/v1/activity", "GET", nil, nativeHeaders, 200, &rows)
+		if slices.ContainsFunc(rows, func(a activity) bool { return a.Channel == shared.ID || a.Channel == secret.ID }) {
+			t.Fatal(rows)
+		}
+		pin := first + "/v1/messages/" + sharedMessage.ID + "/pin"
+		data := map[string]bool{"pinned": true}
+		callJSON(t, native, pin, "PUT", data, nativeHeaders, 403, nil)
+		callJSON(t, browser, pin, "PUT", data, browserHeaders, 200, nil)
+		if got := takeEvent(t, ctx, conn); got.Type != "message.updated" {
+			t.Fatal(got)
+		}
+		var results []message
+		path := second + "/v1/channels/" + shared.ID
+		callJSON(t, native, path+"/messages?pinned=1&q=100%25&before_seq=2", "GET", nil, nativeHeaders, 200, &results)
+		if len(results) != 1 || !results[0].Pinned {
+			t.Fatal(results)
+		}
+		callJSON(t, native, secretURL+"?pinned=1&q=test", "GET", nil, nativeHeaders, 404, nil)
+		callJSON(t, browser, path+"/read", "PUT", map[string]int{"seq": 1}, browserHeaders, 204, nil)
+		callJSON(t, browser, first+"/v1/activity", "GET", nil, browserHeaders, 200, &rows)
+		if slices.ContainsFunc(rows, func(a activity) bool { return a.Channel == shared.ID }) {
+			t.Fatal(rows)
+		}
+	})
 	var byRole channel
 	callJSON(t, browser, channelURL, http.MethodPost, map[string]any{"name": "Роль", "kind": "voice", "private": true, "allow_members": true}, browserHeaders, 201, &byRole)
 	callJSON(t, native, second+"/v1/channels/"+byRole.ID+"/voice-token", http.MethodPost, nil, nativeHeaders, 200, nil)
