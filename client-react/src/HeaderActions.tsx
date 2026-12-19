@@ -30,7 +30,7 @@ const forms = {
   suggestion: {
     icon: Idea01Icon,
     title: 'Предложить идею',
-    hint: 'Что вы хотели бы улучшить в SpaceVoice?',
+    hint: 'Что вы хотели бы улучшить в Звонли?',
     placeholder: 'Расскажите о своей идее…',
     sent: 'Спасибо! Предложение сохранено.',
   },

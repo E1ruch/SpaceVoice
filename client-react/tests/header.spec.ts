@@ -23,6 +23,11 @@ for (const glass of [true, false]) {
       })
       await page.goto('/')
       const header = page.locator('header')
+      await expect(header.getByText('Звонли')).toBeVisible()
+      await expect(header.locator('.brand img')).toHaveJSProperty(
+        'naturalWidth',
+        100,
+      )
       const button = (name: string) =>
         header.getByRole('button', { name, exact: true })
       await button('Профиль').click()

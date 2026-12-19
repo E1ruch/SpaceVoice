@@ -1,3 +1,4 @@
+import { Brand } from './Brand'
 import { useRef } from 'react'
 import { DeployButton } from './components/DeployButton'
 
@@ -14,7 +15,9 @@ export function DeployPreview() {
   return (
     <div lang="en" className="center">
       <section className="panel flex flex-col items-center gap-6">
-        <h1 className="text-xl font-semibold">SpaceVoice</h1>
+        <h1 className="text-xl font-semibold">
+          <Brand />
+        </h1>
         <DeployButton deploy={preview} />
         <div
           aria-hidden

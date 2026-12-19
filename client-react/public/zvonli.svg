@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <rect width="100" height="100" rx="26" fill="#D9F65D"/>
+  <g fill="#201830">
+    <path id="echo" d="M38 18 C24 18 15 28 15 42 V56 C15 72 26 82 40 82 H41 C47 82 50 76 46 71 L36 58 C32 53 32 48 36 43 L46 29 C50 23 45 18 39 18Z"/>
+    <use href="#echo" transform="rotate(180 50 50)"/>
+  </g>
+</svg>

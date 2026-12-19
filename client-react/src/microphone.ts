@@ -84,7 +84,7 @@ export class MicrophonePath {
 }
 
 export class MicrophoneProcessor {
-  name = 'SpaceVoice microphone'
+  name = 'Zvonli microphone'
   processedTrack?: MediaStreamTrack
   private path?: MicrophonePath
   private ownContext?: AudioContext

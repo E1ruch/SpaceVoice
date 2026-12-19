@@ -1,5 +1,11 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
+@font-face {
+  font-family: 'Unbounded';
+  src: url('/fonts/unbounded-cyrillic-600.woff2') format('woff2');
+  font-weight: 600;
+  font-display: swap;
+}
 :root {
   --sv-canvas: #000;
   --sv-chat: #09090b;
@@ -81,6 +87,22 @@ header {
   flex: none;
   padding: 0 22px;
   gap: 12px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  font-weight: 740;
+  letter-spacing: -0.035em;
+  line-height: 1;
+}
+.app > header .brand,
+.authSky .brand {
+  font-family: 'Unbounded', system-ui, sans-serif;
+  font-weight: 600;
+}
+header .brand {
+  font-size: 20px;
 }
 strong {
   font-size: 18px;

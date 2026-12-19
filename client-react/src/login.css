@@ -42,9 +42,6 @@
   font-weight: 690;
   text-shadow: 0 2px 22px #9eadff40;
 }
-.authSky h1 svg {
-  color: white;
-}
 .authBody {
   padding: 0 clamp(20px, 4vw, 36px) 36px;
 }

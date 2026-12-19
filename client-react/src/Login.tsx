@@ -1,3 +1,4 @@
+import { Brand } from './Brand'
 import { useState, type FormEvent } from 'react'
 import { HugeiconsIcon } from '@hugeicons/react'
 import {
@@ -199,15 +200,7 @@ export function Login({ onLogin }: { onLogin: (user: User) => Promise<void> }) {
       <div className="authPanel">
         <div className="authSky">
           <h1>
-            <svg width="37" height="37" viewBox="0 0 32 32" aria-hidden>
-              <path
-                d="M3 14v4m5-9v14m5-19v24m5-18v12m5-15v18m5-12v6"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-              />
-            </svg>
-            SpaceVoice
+            <Brand size={44} />
           </h1>
         </div>
         <div className="authBody">

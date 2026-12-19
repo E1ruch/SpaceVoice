@@ -1,3 +1,4 @@
+import { Brand } from './Brand'
 import {
   Fragment,
   lazy,
@@ -340,15 +341,7 @@ export function App({
       }}
     >
       <header>
-        <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden>
-          <path
-            d="M3 14v4m5-9v14m5-19v24m5-18v12m5-15v18m5-12v6"
-            stroke="white"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-        </svg>
-        <strong>SpaceVoice</strong>
+        <Brand />
         <HeaderActions
           user={user}
           glass={glass}
