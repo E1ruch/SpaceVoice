@@ -39,7 +39,7 @@ test('два браузера публикуют и получают аудио 
           video: { room, roomJoin: true, canPublish: true, canSubscribe: true },
         })
         const token = payload + '.' + createHmac('sha256', secret!).update(payload).digest('base64url')
-        await route.fulfill({ json: { server_url: 'ws://127.0.0.1:7880', participant_token: token } })
+        await route.fulfill({ json: { server_url: process.env.SPACEVOICE_TEST_LIVEKIT_URL ?? 'ws://127.0.0.1:7880', participant_token: token } })
       })
       await page.goto('/')
       await page.getByRole('button', {name:'Лобби', exact:true}).click()

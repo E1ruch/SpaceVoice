@@ -1,0 +1,263 @@
+.shareSettings {
+  margin: auto;
+  width: min(420px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--sv-edge);
+  border-radius: 24px;
+  background: #18191e;
+  color: var(--sv-text);
+  box-shadow: 0 20px 70px #0009;
+}
+.shareSettings::backdrop {
+  background: #0009;
+}
+.shareSettings h2 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.shareSettings p {
+  color: var(--sv-secondary);
+  font-size: 14px;
+  margin: 6px 0 18px;
+}
+.shareFields {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+.shareFields > p {
+  margin: 8px 0 0;
+  color: var(--sv-secondary);
+  font-size: 14px;
+}
+.shareOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.shareAudio,
+.shareSettings footer,
+.screenBar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shareOptions > label {
+  flex: 1;
+  font-size: 13px;
+  color: var(--sv-secondary);
+}
+.shareOptions select,
+.screenBar select {
+  color: white;
+  background: #2c2d34;
+  border-radius: 12px;
+  padding: 10px;
+  width: 100%;
+  margin-top: 5px;
+}
+.shareSettings .shareFields {
+  margin-bottom: 18px;
+}
+.shareAudio input {
+  width: 17px;
+  height: 17px;
+  accent-color: #2485ff;
+}
+.shareSettings footer {
+  justify-content: flex-end;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.voice-media .shareButton {
+  opacity: 1;
+  color: #c7e1ff;
+  background: #398df32b;
+}
+.voice-media .shareButton.active {
+  background: #ff63632b;
+  color: #ffa5a5;
+}
+.shareNotice {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.screenViewer {
+  background: #060608;
+  border-radius: 18px;
+  overflow: hidden;
+  flex: none;
+  margin-top: 8px;
+  border: 1px solid var(--sv-edge);
+}
+.screenBar {
+  padding: 8px 12px;
+  color: #ddd;
+  font-size: 13px;
+  background: #1a1b20;
+  gap: 8px;
+}
+.screenBar strong,
+.screenBar select {
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  margin: 0;
+}
+.screenBar button {
+  border-radius: 16px;
+  background: #ffffff10;
+  padding: 6px 10px;
+}
+.screenBar button:hover {
+  background: #ffffff24;
+}
+.screenLive {
+  color: #ff9797;
+  font-size: 12px;
+  font-weight: 600;
+}
+.screenViewer video {
+  display: block;
+  width: 100%;
+  height: min(40dvh, 42vw);
+  object-fit: contain;
+}
+.screenViewer:fullscreen {
+  display: flex;
+  flex-direction: column;
+  border: none;
+  border-radius: 0;
+}
+.screenViewer:fullscreen video {
+  flex: 1;
+  min-height: 0;
+}
+@media (max-width: 500px) {
+  .screenLive {
+    display: none;
+  }
+  .screenBar {
+    font-size: 12px;
+    padding: 6px;
+  }
+  .screenBar button {
+    padding: 5px;
+  }
+}
+.mobileShare {
+  display: none;
+}
+@media (max-width: 739px) {
+  .mobileShare {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--sv-secondary);
+    gap: 10px;
+  }
+  .mobileShare button {
+    color: var(--sv-danger);
+    padding: 6px;
+  }
+}
+.screenViewer.floating {
+  position: fixed;
+  right: 20px;
+  bottom: 96px;
+  z-index: 6;
+  width: min(360px, calc(100vw - 16px));
+  max-height: 90dvh;
+  box-shadow: 0 12px 54px #000b;
+  border-color: #ffffff30;
+}
+.screenViewer.floating video {
+  height: auto;
+  aspect-ratio: 16/9;
+  max-height: 54dvh;
+}
+.screenViewer.floating .screenLive {
+  display: none;
+}
+.screenBar button {
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  flex: none;
+}
+.screenBar button:last-child:hover {
+  background: #a82d43;
+}
+.grabScreen {
+  padding: 4px 8px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  font-size: 18px;
+  color: #999;
+}
+.screenWaiting {
+  text-align: center;
+  padding: 28px;
+}
+.streamVolume {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 34px;
+  background: #17171b;
+  font-size: 12px;
+  color: #ccc;
+  font-variant-numeric: tabular-nums;
+}
+.streamVolume input {
+  width: min(180px, 55%);
+  accent-color: #70deb0;
+  cursor: pointer;
+}
+.resizeScreen {
+  height: 14px;
+  cursor: ns-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  background: #17171b;
+}
+.resizeScreen:before {
+  content: '';
+  width: 48px;
+  height: 4px;
+  background: #60606a;
+  border-radius: 4px;
+}
+.resizeScreen:hover:before,
+.resizeScreen:focus:before {
+  background: #fff;
+}
+.screenViewer:not(:fullscreen):not(.floating) video {
+  max-height: max(80px, calc(100dvh - 370px));
+}
+@media (max-width: 500px) {
+  .screenViewer.floating {
+    right: 8px;
+  }
+}
+
+/* Keep chat text behind the glass from competing with the selected value. */
+.shareOptions [role='combobox']::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  z-index: -1;
+  border-radius: inherit;
+  background: rgb(24 26 32 / 78%);
+  pointer-events: none;
+}

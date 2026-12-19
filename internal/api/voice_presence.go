@@ -15,6 +15,7 @@ type voicePerson struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Muted bool   `json:"muted"`
+	Live  bool   `json:"live,omitempty"`
 }
 
 func (s *Server) voicePresence(w http.ResponseWriter, r *http.Request, current session) {
@@ -103,7 +104,9 @@ func (m *voiceModeration) presence(ctx context.Context, rooms []string, result m
 				for _, track := range p.Tracks {
 					if track.Source == "MICROPHONE" && !track.Muted {
 						person.Muted = false
-						break
+					}
+					if track.Source == "SCREEN_SHARE" && !track.Muted {
+						person.Live = true
 					}
 				}
 				people = append(people, person)

@@ -115,6 +115,7 @@ export function App({
   const [voiceRoster, setVoiceRoster] = useState<HTMLDivElement | null>(null)
   const preferences = useVoicePreferences(user.id)
   const [voiceSpace, setVoiceSpace] = useState<string>()
+  const [watchOnJoin, setWatchOnJoin] = useState<string>()
   const [voiceChannel, setVoiceChannel] = useState<Channel>()
   const [online, setOnline] = useState<ChannelOnline>()
   const activity = useActivity(user.id, glass)
@@ -199,6 +200,7 @@ export function App({
   }
   function select(c: Channel) {
     if (c.kind === 'voice') {
+      setWatchOnJoin(undefined)
       setVoiceChannel(c)
       setNavigation(false)
       return
@@ -303,6 +305,12 @@ export function App({
                   ) : (
                     <VoiceRoster
                       people={previews?.[c.id]}
+                      join
+                      onWatch={(id) => {
+                        setWatchOnJoin(id)
+                        setVoiceChannel(c)
+                        setNavigation(false)
+                      }}
                       profiles={profiles}
                     />
                   ))}
@@ -531,6 +539,9 @@ export function App({
               >
                 <VoiceRoom
                   key={voiceChannel.id}
+                  chatID={channel?.id ?? space.id}
+                  watchOnJoin={watchOnJoin}
+                  onWatch={() => setNavigation(false)}
                   channel={
                     channels.data?.find((c) => c.id === voiceChannel.id) ??
                     voiceChannel

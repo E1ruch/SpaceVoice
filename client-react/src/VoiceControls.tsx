@@ -41,6 +41,11 @@ function Duration() {
 }
 
 type ControlsProps = {
+  share: Pick<
+    ReturnType<typeof import('./ScreenShare').useScreenShare>,
+    'state' | 'stop' | 'open'
+  >
+  reconnecting: boolean
   glass?: boolean
   person: VoicePerson
   location: string
@@ -59,6 +64,7 @@ type ControlsProps = {
 
 export function VoiceControls(props: ControlsProps) {
   const { person, muted, silent } = props
+  const sharing = props.share.state !== 'idle'
   const Tool = props.glass ? GlassButtonGroupItem : 'button'
   const mic = props.holdMic
     ? muted
@@ -135,8 +141,18 @@ export function VoiceControls(props: ControlsProps) {
         <button disabled title="Камера появится позже">
           {icon(VideoOffIcon, 17)}Камера
         </button>
-        <button disabled title="Демонстрация экрана появится позже">
-          {icon(ScreenShareIcon, 17)}Демонстрация
+        <button
+          className={'shareButton' + (sharing ? ' active' : '')}
+          disabled={props.reconnecting}
+          onClick={sharing ? props.share.stop : props.share.open}
+          title={sharing ? 'Остановить демонстрацию' : 'Демонстрация экрана'}
+        >
+          {icon(ScreenShareIcon, 17)}
+          {sharing
+            ? props.share.state === 'live'
+              ? 'Остановить'
+              : 'Отменить показ'
+            : 'Демонстрация'}
         </button>
       </div>
       <div

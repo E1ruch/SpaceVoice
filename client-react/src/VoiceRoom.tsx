@@ -5,6 +5,8 @@ import {
   Track,
   type LocalAudioTrack,
   type RemoteTrack,
+  type RemoteParticipant,
+  type RemoteTrackPublication,
 } from 'livekit-client'
 import { ApiError, api, explain, type Channel } from './api'
 import { createPortal } from 'react-dom'
@@ -18,6 +20,7 @@ import {
   type VoicePreferences,
 } from './voicePreferences'
 import { MicrophoneProcessor } from './microphone'
+import { useScreenShare, ScreenViewer, type Screen } from './ScreenShare'
 import { VoiceControls } from './VoiceControls'
 import {
   VoiceRoster,
@@ -39,7 +42,7 @@ type Attempt = {
   devices: { input: string; output: string }
   changes: Promise<void>
   cancel: AbortController
-  tracks: Set<RemoteTrack>
+  tracks: Map<RemoteTrack, HTMLMediaElement>
   micChanges: Promise<void>
   wantMic: boolean
   reconnecting: boolean
@@ -55,7 +58,19 @@ async function muteLocal(room: Room) {
   await publication?.mute()
 }
 
+// The screen and its sound can be published at different times.
+function useSubscription(publication?: RemoteTrackPublication) {
+  useEffect(() => {
+    if (!publication) return
+    publication.setSubscribed(true)
+    return () => publication.setSubscribed(false)
+  }, [publication])
+}
+
 type Props = {
+  chatID?: string
+  watchOnJoin?: string
+  onWatch?: () => void
   channel: Channel
   preferences?: VoicePreferences
   close: () => void
@@ -71,6 +86,9 @@ type Props = {
 }
 
 export function VoiceRoom({
+  chatID,
+  watchOnJoin,
+  onWatch,
   channel,
   preferences = defaults,
   close,
@@ -93,7 +111,49 @@ export function VoiceRoom({
   const [micPending, setMicPending] = useState(false)
   const [playBlocked, setPlayBlocked] = useState(false)
   const [people, setPeople] = useState<VoicePerson[]>([])
+  const share = useScreenShare()
+  const [remote, setRemote] = useState<Screen[]>([])
+  const initialWatch = useRef(watchOnJoin)
+  const [watching, setWatching] = useState('')
+  const [volume, setVolume] = useState(80)
+  const screenVolume = useRef(volume)
+  const mine = people[0]
+  const screens =
+    share.preview && mine
+      ? [
+          {
+            id: mine.id,
+            key: share.preview.id,
+            name: 'Мой экран',
+            track: share.preview,
+            local: true,
+          },
+          ...remote,
+        ]
+      : remote
+  const selected = screens.find((s) => s.key === watching)
+  function watch(id: string) {
+    const screen = screens.find((s) => s.id === id)
+    if (screen) {
+      setWatching(screen.key)
+      onWatch?.()
+    }
+  }
+  const listening = selected?.local ? undefined : selected?.id
+  const screenAudio = useRef<string | undefined>(undefined)
   const silent = useRef(false)
+  useEffect(() => {
+    screenVolume.current = volume
+    screenAudio.current = listening
+    audio.current
+      ?.querySelectorAll<HTMLAudioElement>('audio[data-screen]')
+      .forEach(applyMute)
+  }, [listening, volume])
+  useEffect(() => {
+    if (!selected && watching) setWatching('')
+  }, [selected, watching])
+  useSubscription(selected?.video)
+  useSubscription(selected?.audio)
   const [soundOff, setSoundOff] = useState(false)
 
   const latest = useRef(preferences)
@@ -101,7 +161,7 @@ export function VoiceRoom({
     latest.current = preferences
     active.current?.processor.setVolume(preferences.micVolume)
     audio.current?.querySelectorAll('audio').forEach((element) => {
-      element.volume = preferences.playback / 100
+      applyMute(element)
     })
   }, [preferences])
 
@@ -173,12 +233,18 @@ export function VoiceRoom({
       resumeMic.current = false
     }
   }
+  function applyMute(element: HTMLMediaElement) {
+    const source = element.dataset.screen
+    element.volume =
+      (source === undefined ? latest.current.playback : screenVolume.current) /
+      100
+    element.muted =
+      silent.current || (source !== undefined && source !== screenAudio.current)
+  }
   function setSilent(value: boolean) {
     silent.current = value
     setSoundOff(value)
-    audio.current?.querySelectorAll('audio').forEach((element) => {
-      element.muted = value
-    })
+    audio.current?.querySelectorAll('audio').forEach(applyMute)
   }
 
   function dispose() {
@@ -186,11 +252,16 @@ export function VoiceRoom({
     if (!attempt) return
     attempt.wantMic = false
     attempt.processor.setMuted(true)
+    share.stop()
+    setRemote([])
+    setWatching('')
     active.current = undefined
     attempt.cancel.abort()
     attempt.room.removeAllListeners()
-    for (const track of attempt.tracks)
-      for (const element of track.detach()) element.remove()
+    for (const [track, element] of attempt.tracks) {
+      track.detach()
+      element.remove()
+    }
     attempt.tracks.clear()
     void attempt.room.disconnect().catch(() => {})
   }
@@ -218,7 +289,7 @@ export function VoiceRoom({
       devices: { input: 'default', output: 'default' },
       changes: Promise.resolve(),
       cancel: new AbortController(),
-      tracks: new Set(),
+      tracks: new Map(),
       micChanges: Promise.resolve(),
       wantMic: false,
       reconnecting: false,
@@ -251,11 +322,44 @@ export function VoiceRoom({
         ),
       )
     }
+    function syncScreens() {
+      if (!current()) return
+      const items: Screen[] = []
+      for (const p of room.remoteParticipants.values()) {
+        const video = p.getTrackPublication?.(Track.Source.ScreenShare)
+        if (video)
+          items.push({
+            id: p.identity,
+            key: video.trackSid,
+            name: p.name || p.identity,
+            track: video.track?.mediaStreamTrack,
+            video,
+            audio: p.getTrackPublication(Track.Source.ScreenShareAudio),
+          })
+        const mic = p.getTrackPublication?.(Track.Source.Microphone)
+        if (mic && !mic.isDesired) mic.setSubscribed(true)
+      }
+      setRemote(items)
+      const requested = items.find((s) => s.id === initialWatch.current)
+      if (requested) {
+        initialWatch.current = undefined
+        setWatching(requested.key)
+      }
+    }
     const sync = () => {
+      syncScreens()
       syncPeople()
       syncMic()
     }
-    const attach = (track: RemoteTrack) => {
+    const attach = (
+      track: RemoteTrack,
+      publication: RemoteTrackPublication,
+      participant: RemoteParticipant,
+    ) => {
+      if (track.kind === Track.Kind.Video) {
+        syncScreens()
+        return
+      }
       if (
         !current() ||
         !audio.current ||
@@ -263,23 +367,31 @@ export function VoiceRoom({
         attempt.tracks.has(track)
       )
         return
-      attempt.tracks.add(track)
       const element = track.attach()
-      element.volume = latest.current.playback / 100
-      element.muted = silent.current
+      attempt.tracks.set(track, element)
+      delete element.dataset.screen
+      if (publication?.source === Track.Source.ScreenShareAudio && participant)
+        element.dataset.screen = participant.identity
+      applyMute(element)
       audio.current.append(element)
     }
     room
       .on(RoomEvent.TrackSubscribed, attach)
       .on(RoomEvent.TrackUnsubscribed, (track) => {
-        if (attempt.tracks.delete(track))
-          for (const element of track.detach()) element.remove()
+        if (track.kind === Track.Kind.Video) queueMicrotask(syncScreens)
+        // LiveKit can detach and recycle the node before this event.
+        const element = attempt.tracks.get(track)
+        if (element) {
+          attempt.tracks.delete(track)
+          track.detach()
+          element.remove()
+        }
       })
       .on(RoomEvent.ParticipantConnected, sync)
       .on(RoomEvent.ParticipantDisconnected, sync)
       .on(RoomEvent.ActiveSpeakersChanged, syncPeople)
       .on(RoomEvent.TrackPublished, sync)
-      .on(RoomEvent.TrackUnpublished, sync)
+      .on(RoomEvent.TrackUnpublished, () => queueMicrotask(sync))
       .on(RoomEvent.LocalTrackPublished, sync)
       .on(RoomEvent.LocalTrackUnpublished, sync)
       .on(RoomEvent.TrackMuted, sync)
@@ -289,6 +401,7 @@ export function VoiceRoom({
       })
       .on(RoomEvent.Reconnecting, () => {
         if (!current()) return
+        share.stop()
         attempt.reconnecting = true
         if (latest.current.pushToTalk) requestMic(false)
         if (!room.localParticipant.isMicrophoneEnabled) attempt.wantMic = false
@@ -321,6 +434,7 @@ export function VoiceRoom({
       )
       if (!current()) return
       await room.connect(token.server_url, token.participant_token, {
+        autoSubscribe: false,
         maxRetries: 0,
         websocketTimeout: 10000,
         peerConnectionTimeout: 10000,
@@ -332,6 +446,7 @@ export function VoiceRoom({
       setPhase('connected')
       setPlayBlocked(!room.canPlaybackAudio)
       sync()
+      initialWatch.current = undefined
       if (!latest.current.pushToTalk) requestMic(true)
     } catch (cause) {
       if (!current()) return
@@ -494,6 +609,8 @@ export function VoiceRoom({
       {connected && active.current && people.length ? (
         <VoiceControls
           glass={glass}
+          share={share}
+          reconnecting={phase === 'reconnecting'}
           person={withProfile(people[0], profiles)}
           voiceSettings={voiceSettings}
           location={[channel.name, server].filter(Boolean).join(' / ')}
@@ -543,6 +660,16 @@ export function VoiceRoom({
           Включить звук
         </button>
       )}
+      {connected && share.preview && (
+        <button className="localPreview" onClick={() => watch(mine.id)}>
+          Предпросмотр экрана
+        </button>
+      )}
+      {connected && share.notice && (
+        <div className="shareNotice" role="note">
+          {share.notice}
+        </div>
+      )}
       {connected && noiseNotice && <div role="alert">{noiseNotice}</div>}
       {error && <div role="alert">{error}</div>}
     </>
@@ -568,15 +695,39 @@ export function VoiceRoom({
       {roster &&
         createPortal(
           <VoiceRoster
+            self={mine?.id}
+            onWatch={connected ? watch : undefined}
             profiles={profiles}
             people={
               connected
-                ? people.map((p, index) => (index ? p : { ...p, muted }))
+                ? people.map((p, index) => ({
+                    ...p,
+                    muted: index ? p.muted : muted,
+                    live: screens.some((s) => s.id === p.id),
+                  }))
                 : preview
             }
           />,
           roster,
         )}
+      {connected && active.current && share.dialog(active.current.room, glass)}
+      {connected && share.state === 'live' && (
+        <div className="mobileShare">
+          Вы показываете экран
+          <button onClick={share.stop}>Завершить показ</button>
+        </div>
+      )}
+      {connected && selected && (
+        <ScreenViewer
+          screens={screens}
+          selected={selected}
+          select={setWatching}
+          chatID={chatID}
+          volume={volume}
+          setVolume={setVolume}
+          close={() => setWatching('')}
+        />
+      )}
       <div ref={audio} hidden />
     </>
   )

@@ -41,13 +41,13 @@
 }
 .voice-copy,
 .voice-profile,
-.voice-roster li > span:nth-child(2) {
+.voice-roster li > span[title] {
   flex: 1;
   min-width: 0;
   text-align: left;
 }
 .voice-copy > *,
-.voice-roster li > span:nth-child(2) {
+.voice-roster li > span[title] {
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -271,11 +271,61 @@
   border-radius: 50%;
   color: #fff;
   background: #269e68;
-  box-shadow: 0 0 0 3px var(--sv-canvas), inset 0 1px 1px #ffffff38;
+  box-shadow:
+    0 0 0 3px var(--sv-canvas),
+    inset 0 1px 1px #ffffff38;
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
   .voice-badge {
     animation: voice-enter 220ms ease-out;
   }
+}
+.voice-roster li:has(.livePerson) {
+  flex-wrap: wrap;
+}
+.livePerson {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  padding-block: 4px;
+}
+.livePerson span[title] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.livePerson b {
+  color: white;
+  letter-spacing: 0.03em;
+  font-size: 9px;
+  font-weight: 750;
+  background: #d82c49;
+  padding: 2px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.livePerson:hover,
+.livePerson[aria-expanded='true'] {
+  color: white;
+}
+.watchAction,
+.localPreview {
+  width: 100%;
+  padding: 7px;
+  border-radius: 10px;
+  background: #368dff25;
+  color: #b5d7ff;
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+.watchAction:hover,
+.localPreview:hover {
+  background: #368dff45;
+  color: white;
 }
